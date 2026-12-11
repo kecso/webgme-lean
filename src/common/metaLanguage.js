@@ -58,7 +58,9 @@ var FUNCTIONS = [
     {label: 'isEmpty', detail: 'Empty check', documentation: 'isEmpty(collection)'},
     {label: 'all', detail: 'Universal check', documentation: 'all(collection, predicate)'},
     {label: 'any', detail: 'Existential check', documentation: 'any(collection, predicate)'},
-    {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'}
+    {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'},
+    {label: 'descendants', detail: 'Every node of a concept below the scope',
+        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its children'}
 ];
 
 var NAVIGATION = ['children', 'parent', 'siblings'];
@@ -477,8 +479,11 @@ function rangeOf(text, index, length) {
     };
 }
 
+// A quantifier domain: a concept, or `descendants(Concept)`. The group captures the concept.
+var DOMAIN = '(?:descendants\\s*\\(\\s*)?(ID)';
+
 function bindingsBefore(text, index) {
-    var re = idRe('(?:forall|exists)\\s+(ID)\\s+in\\s+(ID)', 'g');
+    var re = idRe('(?:forall|exists)\\s+(ID)\\s+in\\s+' + DOMAIN, 'g');
     var bindings = {};
     var match;
     while ((match = re.exec(text))) {
@@ -559,7 +564,8 @@ function createLanguageServer(language) {
             return itemsFor(text, offset, memberMatch[1], 'attribute', memberMatch[2]);
         }
 
-        typeMatch = prefix.match(idRe('\\b(?:in|for)\\s+(ID_TYPING)$'));
+        typeMatch = prefix.match(idRe('\\b(?:in|for)\\s+(ID_TYPING)$')) ||
+            prefix.match(idRe('\\bdescendants\\s*\\(\\s*(ID_TYPING)$'));
         if (typeMatch) {
             return filterByPrefix(typeItems(), typeMatch[1]);
         }
@@ -689,7 +695,8 @@ function createLanguageServer(language) {
     function validate(text) {
         var diagnostics = [];
         var setRe = idRe('constraintset\\s+\\w+\\s+for\\s+(ID)', 'g');
-        var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+(ID)', 'g');
+        var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
+        var descendantsRe = idRe('\\bdescendants\\s*\\(\\s*(ID)', 'g');
         var attributeRe = idRe('(?:\\b|(?=«))(ID)\\.(ID)', 'g');
         var pointerRe = idRe('(?:\\b|(?=«))(ID)->(ID)', 'g');
         var setAccessRe = idRe('(?:\\b|(?=«))(ID)\\[(ID)\\]', 'g');
@@ -700,6 +707,12 @@ function createLanguageServer(language) {
         }
         while ((match = quantRe.exec(text))) {
             unknownType(text, diagnostics, match.index + match[0].lastIndexOf(match[1]), match[1]);
+        }
+        while ((match = descendantsRe.exec(text))) {
+            // A quantifier domain was checked above; this covers count(descendants(T)) and the like.
+            if (!/\bin\s*$/.test(text.slice(0, match.index))) {
+                unknownType(text, diagnostics, match.index + match[0].lastIndexOf(match[1]), match[1]);
+            }
         }
         while ((match = attributeRe.exec(text))) {
             checkAccess(text, diagnostics, match, 'attribute');

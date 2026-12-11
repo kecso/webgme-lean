@@ -102,6 +102,7 @@ forall e in Element where e.active == true: e.value > 0
 | `all(collection, predicate)` | Universal quantification |
 | `any(collection, predicate)` | Existential quantification |
 | `unique(collection, attr)` | Attribute uniqueness |
+| `descendants(Type)` | Every `Type` node at any depth below the scope (also as a quantifier domain: `forall x in descendants(Type): …`) |
 | `reachable(source, target)` | Graph reachability |
 
 ### Navigation

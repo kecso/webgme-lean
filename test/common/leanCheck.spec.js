@@ -29,6 +29,7 @@ var domain = [
     '  name : String',
     '  _containment : List _NodeId',
     '  _parent : Option _NodeId',
+    '  _pointers : List (String × _NodeId)',
     '  deriving Repr',
     '',
     'instance : BEq FCO where',
@@ -370,6 +371,211 @@ describe('leanCheck', function () {
         });
     });
 
+});
+
+// Boxes nest: an Item may sit in the checked Box or in a Box inside it.
+var nestedDomain = domain
+    .replace('structure Item extends FCO deriving Repr',
+        'structure Item extends FCO where\n  key : String\n  weight : Float\n  deriving Repr')
+    .replace("  | .cBox => isA child .cItem\n", "  | .cBox => isA child .cItem || isA child .cBox\n");
+
+var nestedTypes = {
+    FCO: types.FCO,
+    Item: {
+        name: 'Item',
+        baseType: 'FCO',
+        attributes: [{name: 'key', leanType: 'String'}, {name: 'weight', leanType: 'Float'}],
+        pointers: [],
+        sets: [],
+        containments: []
+    },
+    Box: {
+        name: 'Box',
+        baseType: 'FCO',
+        attributes: [],
+        pointers: [],
+        sets: [],
+        containments: [{childType: 'Item', min: 1, max: null}, {childType: 'Box', min: 0, max: null}]
+    }
+};
+
+// /box holds item a and box /box/sub, which holds items b and c.
+function nestedBox(keys) {
+    function item(id, key) {
+        return {id: id, name: id.split('/').pop(), metaType: 'Item', children: [],
+            attributes: {key: key}, pointers: {}, sets: {}};
+    }
+    return [
+        {id: '/box', name: 'box', metaType: 'Box', children: ['/box/a', '/box/sub'],
+            attributes: {}, pointers: {}, sets: {}},
+        item('/box/a', keys[0]),
+        {id: '/box/sub', name: 'sub', metaType: 'Box', children: ['/box/sub/b', '/box/sub/c'],
+            attributes: {}, pointers: {}, sets: {}},
+        item('/box/sub/b', keys[1]),
+        item('/box/sub/c', keys[2])
+    ];
+}
+
+var nestedText = [
+    'constraintset DemoConstraints for Box',
+    'constraint OneDirectItem [error]',
+    'count(Item) == 1',
+    'constraint ThreeItemsInAll [error]',
+    'count(descendants(Item)) == 3',
+    'constraint EveryItemKeyed [error]',
+    'forall i in descendants(Item): i.key != ""',
+    'constraint KeysUnique [error]',
+    'unique(descendants(Item), key)'
+].join('\n');
+
+function nestedProgram(keys, constraintText) {
+    return leanCheck.buildProgram({
+        domainSource: nestedDomain,
+        scopeType: 'Box',
+        rootId: '/box',
+        nodes: nestedBox(keys),
+        text: constraintText || nestedText,
+        types: nestedTypes
+    });
+}
+
+describe('leanCheck descendants and unique', function () {
+    this.timeout(120000);
+
+    function needsLean() {
+        if (!fs.existsSync(path.join(__dirname, '../../lean/lean-toolchain'))) {
+            this.skip();
+        }
+    }
+
+    it('states descendants and unique as propositions', function () {
+        var program = nestedProgram(['k1', 'k2', 'k3']);
+        assert.strictEqual(program.ok, true, program.error);
+        assert.ok(program.constraintsModule.indexOf('class _Descendants (scope node : Type)') !== -1);
+        assert.ok(/def KeysUnique \(checked : Box\) \[_Descendants Box Item\] : Prop :=/
+            .test(program.constraintsModule));
+        assert.ok(program.constraintsModule.indexOf(
+            '(List.Nodup (((_Descendants.descendants (node := Item) checked)).map fun e => e.key))') !== -1);
+        assert.ok(program.constraintsModule.indexOf(
+            '∀ i ∈ (_Descendants.descendants (node := Item) checked), ') !== -1);
+        assert.ok(program.modelModule.indexOf('def _depth : Nat := 3') !== -1);
+        assert.ok(program.modelModule.indexOf('theorem _descendants_complete') !== -1);
+        assert.ok(program.modelModule.indexOf('instance : _Descendants Box Item where') !== -1);
+    });
+
+    it('leaves the program unchanged when no constraint reads descendants', function () {
+        var program = programFor(1);
+        assert.strictEqual(program.source.indexOf('_Descendants'), -1);
+        assert.strictEqual(program.source.indexOf('_kids'), -1);
+    });
+
+    it('accepts the file in Lean when every item below the box is keyed and unique', function () {
+        var program = nestedProgram(['k1', 'k2', 'k3']);
+        needsLean.call(this);
+        return runLean(program.source).then(function (result) {
+            assert.strictEqual(result.code, 0, result.output);
+        });
+    });
+
+    it('rejects a duplicate key that only a nested box holds', function () {
+        var program = nestedProgram(['k1', 'k2', 'k2']);
+        needsLean.call(this);
+        return runLean(program.source).then(function (result) {
+            assert.notStrictEqual(result.code, 0);
+            assert.match(result.output, /KeysUnique checkedModel\n+is false/);
+            assert.doesNotMatch(result.output, /EveryItemKeyed checkedModel/);
+        });
+    });
+
+    it('rejects an empty key on a nested item', function () {
+        var program = nestedProgram(['k1', 'k2', '']);
+        needsLean.call(this);
+        return runLean(program.source).then(function (result) {
+            assert.notStrictEqual(result.code, 0);
+            assert.match(result.output, /EveryItemKeyed checkedModel\n+is false/);
+        });
+    });
+
+    it('fails the depth guard when the walk would stop above the deepest node', function () {
+        var program = nestedProgram(['k1', 'k2', 'k3']);
+        var shallow = program.source.replace('def _depth : Nat := 3', 'def _depth : Nat := 2');
+        needsLean.call(this);
+        return runLean(shallow).then(function (result) {
+            assert.notStrictEqual(result.code, 0);
+            // The guard names the missing level; with depth 2 the walk also loses two items.
+            assert.match(result.output, /_layer _kids _depth _root = \[\]\n+is false/);
+            assert.match(result.output, /ThreeItemsInAll checkedModel\n+is false/);
+        });
+    });
+
+    it('fails the child-table check when a child number points at the wrong node', function () {
+        var program = nestedProgram(['k1', 'k2', 'k3']);
+        var table = /def _kids : Nat → List Nat\n  \| i =>\n    if i == (\d+) then \[(\d+), (\d+)\]/.exec(program.source);
+        var swapped;
+        needsLean.call(this);
+        assert.ok(table, 'expected a _kids table in the generated program');
+        // List the root's children in the opposite order: same nodes, so only the table check sees it.
+        swapped = program.source.replace(table[0], table[0].replace('[' + table[2] + ', ' + table[3] + ']',
+            '[' + table[3] + ', ' + table[2] + ']'));
+        return runLean(swapped).then(function (result) {
+            assert.notStrictEqual(result.code, 0);
+            assert.match(result.output, /List\.map \(fun j => \(_fco j\)\._id\) \(_kids i\) = \(_fco i\)\._containment\n+is false/);
+        });
+    });
+
+    it('finds every node when the model is large enough to split its lookups', function () {
+        // 40 items: the id lookups split on string order (/box/sub/i1 < /box/sub/i10 < /box/sub/i2)
+        // and the numbered ones on number order; a wrong split would drop an item.
+        var nodes = nestedBox(['k1', 'k2', 'k3']);
+        var i;
+        var program;
+        for (i = 4; i <= 40; i += 1) {
+            nodes[2].children.push('/box/sub/i' + i);
+            nodes.push({id: '/box/sub/i' + i, name: 'i' + i, metaType: 'Item', children: [],
+                attributes: {key: 'k' + i}, pointers: {}, sets: {}});
+        }
+        program = leanCheck.buildProgram({
+            domainSource: nestedDomain,
+            scopeType: 'Box',
+            rootId: '/box',
+            nodes: nodes,
+            text: nestedText.replace('count(descendants(Item)) == 3', 'count(descendants(Item)) == 40'),
+            types: nestedTypes
+        });
+        assert.strictEqual(program.ok, true, program.error);
+        assert.ok(program.source.indexOf('if id.path < "') !== -1);
+        assert.ok(program.source.indexOf('if i < ') !== -1);
+        needsLean.call(this);
+        return runLean(program.source).then(function (result) {
+            assert.strictEqual(result.code, 0, result.output);
+        });
+    });
+
+    it('explains a failed depth guard as a generator error', function () {
+        var source = 'theorem _descendants_complete : _layer _kids _depth _root = [] := by decide';
+        var diagnosis = leanCheck.diagnoseRun({
+            source: source,
+            log: 'model.lean:1:0: error: decide failed',
+            text: nestedText,
+            nodes: nestedBox(['k1', 'k2', 'k3']),
+            rootId: '/box',
+            ok: false
+        });
+        assert.strictEqual(diagnosis.failures[0].name, '_descendants_complete');
+        assert.match(diagnosis.failures[0].detail, /generator error/);
+        assert.strictEqual(diagnosis.metaChecked, 0);
+    });
+
+    it('refuses unique over an attribute Lean cannot compare, or one the concept lacks', function () {
+        var floats = nestedProgram(['k1', 'k2', 'k3'],
+            'constraintset D for Box\nconstraint W [error]\nunique(descendants(Item), weight)');
+        var missing = nestedProgram(['k1', 'k2', 'k3'],
+            'constraintset D for Box\nconstraint W [error]\nunique(Item, color)');
+        assert.strictEqual(floats.ok, false);
+        assert.match(floats.error, /cannot compare Float/);
+        assert.strictEqual(missing.ok, false);
+        assert.match(missing.error, /'color' is not an attribute of Item/);
+    });
 });
 
 function runCommand(args, cwd) {

@@ -297,6 +297,14 @@ Parser.prototype.parseQuantifier = function () {
     var variable = this.expect('ident').v;
     this.expect('in');
     var domain = this.expect('ident').v;
+    var within = 'children';
+    // `descendants(T)`: every T anywhere below the scope, not only its direct children.
+    if (domain === 'descendants' && this.at('(')) {
+        this.next();
+        domain = this.expect('ident').v;
+        this.expect(')');
+        within = 'descendants';
+    }
     var condition = null;
     if (this.at('where')) {
         this.next();
@@ -308,6 +316,7 @@ Parser.prototype.parseQuantifier = function () {
         q: quantifier,
         variable: variable,
         domain: domain,
+        within: within,
         condition: condition,
         body: this.parseExpr()
     };

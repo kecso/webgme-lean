@@ -256,7 +256,7 @@ describe('DSL Generator', () => {
       });
       const leanCode = generateLeanTypes(dsl);
 
-      expect(leanCode).toContain('src : State');
+      expect(leanCode).toContain('src : Option State');
       expect(leanCode).toContain('instance : Coe Init State where');
       expect(leanCode).toContain('coe := Init.toState');
       expect(leanCode).toContain('instance : Coe End State where');
@@ -317,7 +317,11 @@ describe('DSL Generator', () => {
       expect(leanCode).toContain('def _Element_refs_Element_member_cardinality (m : Element) (resolve : _NodeId → Option _Type) : Bool :=');
       expect(leanCode).not.toContain('_atLeast_');
       expect(leanCode).not.toContain('_atMost_');
-      expect(leanCode).toContain('target : _NodeId');
+      expect(leanCode).toContain('target : Option _NodeId');
+      expect(leanCode).toContain('_pointers : List (String × _NodeId)');
+      // A required pointer is a META rule over the raw pointer table, not a field type.
+      expect(leanCode).toContain('def _Element_target_required (m : Element) : Bool :=');
+      expect(leanCode).toContain('m._pointers.any fun p => p.1 == "target"');
       expect(leanCode).not.toContain('structure Root');
       expect(leanCode).not.toContain('-- user defined');
       expect(leanCode).not.toContain('end Bounds');

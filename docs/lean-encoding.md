@@ -8,11 +8,29 @@ The namespace is the project name. Constraints are propositions about the main t
 
 ## Concepts
 
-Each meta concept is one section, opened by a line such as `-- State definitions`. The section holds that concept's structure. `extends` follows that concept's base. The chain starts at `FCO`, which declares `name`, `_containment`, and `_parent`. A concept's own attributes, pointers, and sets are fields on its structure. A Lean structure cannot declare a field its parent already has, so when a subtype redefines an inherited attribute, pointer or set (WebGME allows this, for example to narrow its targets), the field keeps the type of the nearest ancestor that declares it. Library concepts extend their library's FCO (`«ALC_EP_Meta.FCO»`), which extends the host `FCO`.
+Each meta concept is one section, opened by a line such as `-- State definitions`. The section holds that concept's structure. `extends` follows that concept's base. The chain starts at `FCO`, which declares `name`, `_containment`, `_parent`, and `_pointers`. A concept's own attributes, pointers, and sets are fields on its structure. A Lean structure cannot declare a field its parent already has, so when a subtype redefines an inherited attribute, pointer or set (WebGME allows this, for example to narrow its targets), the field keeps the type of the nearest ancestor that declares it. Library concepts extend their library's FCO (`«ALC_EP_Meta.FCO»`), which extends the host `FCO`.
 
 `_id` is the node's identity. `_type` is the concept the node was created as, with one constructor per concept (`cState`, `cInit`, `cFCO`). `Coe` upcasts a concept to its base. The created-as concept stays on `_type` after that upcast, so an `Init` stored where a `State` is required is still `.cInit`.
 
-A pointer's type is the meta target of that pointer. A required pointer is the target type. An optional pointer is `Option` of the target type. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, is an `_NodeId`. A pointer with several target types is an inductive with one constructor per target.
+## Pointers
+
+Every pointer field is `Option` of the pointer's meta target. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, holds an `_NodeId` instead of a value. A pointer with several target types is an inductive with one constructor per target.
+
+A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset and also when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models). A pointer that holds an `_NodeId` keeps the id wherever the target is.
+
+`_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has set, by name and target id, wherever the target is. Two things read it:
+
+- **Required pointers.** WebGME does not enforce a pointer's minimum, and models leave "required" pointers unset (289 of 389 `ModelRef` nodes in BlueROV's assurance case). A required pointer is therefore not a field type but a META rule, proved per node like the others and reported as `r3 has no Ref, which the META requires.`:
+
+  ```lean
+  -- Ref of ModelRef is set (the META requires it).
+  def _ModelRef_Ref_required (m : ModelRef) : Bool :=
+    m._pointers.any fun p => p.1 == "Ref"
+  ```
+
+- **`x->p != null`** in a constraint asks whether the pointer is set at all, so it is also read from `_pointers`. Through a second pointer (`x->p->q != null`), only targets inside the model are known, so the `Option` itself is tested.
+
+Reading through a pointer, `x->p.attr`, maps over the `Option` (`x.p.map fun _t => _t.attr`). A comparison with a plain value wraps that value in `some`, so `x->p.attr == "T"` is false when the target is unset or outside the model, and `!=` is true. Ordering (`<`, `<=`) through a pointer is refused.
 
 A set is a `List` of its member type.
 
@@ -40,7 +58,7 @@ def _StateChart_child_cardinality (m : StateChart) : Bool :=
 
 The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
 
-The model section defines `resolve` and proves every rule whose argument is that node's concept. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees (`if id.path < "…"`, `if i < …`) rather than one long `if … else` chain, which Lean cannot elaborate beyond a few hundred nodes. A leaf still compares the whole id, so a wrong split can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
 
 ## Constraints
 
@@ -71,11 +89,58 @@ The translation:
 | `and`, `or`, `implies`, `not` | `∧`, `∨`, `→`, `¬` |
 | `==`, `!=`, `<`, `<=`, `>`, `>=` on strings, integers and booleans | `=`, `≠`, `<`, `≤`, `>`, `≥` |
 | `true`, `false` | `True`, `False` |
+| `T` as a collection (the scope's direct `T` children) | `(_Contained.children (child := T) checked)` |
+| `descendants(T)`: every `T` anywhere below the scope | `(_Descendants.descendants (node := T) checked)` |
+| `unique(c, attr)` on a string, integer or boolean attribute | `List.Nodup (c.map fun e => e.attr)` |
 | Anything else: node identity, `null` checks, `in`, `isEmpty`, floats | `(boolean expression) = true` |
 
 The last row covers comparisons whose `==` is not Lean's `=`: nodes compare by `_id` through a
 `BEq` instance, and `Float` has no decidable equality. Those stay boolean, stated as `= true`, so
 they are decided the same way but read less naturally.
+
+### Descendants
+
+`forall x in T` ranges over the scope's direct children. Models often nest: in BlueROV the
+requirements sit in requirement models inside requirement models, and the GSN nodes sit in GSN
+models inside the assurance folder. `forall x in descendants(T)` ranges over every `T` at any
+depth below the scope. `descendants(T)` is also a collection, as in `count(descendants(T))` or
+`unique(descendants(T), attr)`.
+
+The constraint reads it through a class, so the constraint module stays independent of the model:
+
+```lean
+class _Descendants (scope node : Type) where
+  descendants : scope → List node
+
+def RequirementIdsUnique (checked : Requirements_Model) [_Descendants Requirements_Model Requirement] : Prop :=
+  (List.Nodup (((_Descendants.descendants (node := Requirement) checked)).map fun e => e.Id))
+```
+
+The model module supplies the instance. It numbers the nodes in the order it defines them and walks
+containment by number, because the kernel compares numbers natively but compares ids (strings) one
+character at a time. On the BlueROV requirements tree (73 nodes, 33 requirements) this took the two
+constraints from about 18 s to about 2 s.
+
+```lean
+def _kids : Nat → List Nat          -- each node's children, by number
+def _fco : Nat → FCO                -- each node, by number
+def _root : Nat := 0
+def _depth : Nat := 3               -- levels below the root, plus one
+
+theorem _kids_faithful : ∀ i ∈ List.range 73,
+    ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide
+theorem _descendants_complete : _layer _kids _depth _root = [] := by decide
+
+instance : _Descendants Requirements_Model Requirement where
+  descendants scope := if scope._id = checkedModel._id then
+    ((_subtree _kids _depth _root).drop 1).filterMap «_nthRequirement» else []
+```
+
+The two theorems check the generator, so the walk adds nothing to trust. `_kids_faithful` proves
+that the numbered child table lists exactly each node's `_containment`, in order. `_subtree` stops
+after `_depth` levels, and `_descendants_complete` proves that no node sits at that level, so no
+node below the scope is left out of a `forall`. If either fails, the diagnosis reports a
+generator error, not a model error.
 
 ## Where to write constraints
 

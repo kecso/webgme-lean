@@ -360,6 +360,10 @@ t->source != null  // Pointer is set
 t->target == null  // Pointer is not set
 ```
 
+In the Lean check, `!= null` means the pointer is set, even when its target is outside the checked
+model. Reading through a pointer (`t->source.name`) sees only targets inside the model: it compares
+as not equal to anything when the target is unset or outside.
+
 ### Sets (brackets `[]`)
 
 Access set members (collections):
@@ -466,6 +470,25 @@ unique(State, "name")
 // All transitions have unique events (within same source)
 forall s in State:
   unique(s.outgoingTransitions, "event")
+```
+
+The Lean check accepts `unique` when the collection is a concept or `descendants(Concept)` and the
+attribute is a string, integer or boolean. The attribute may be written bare (`unique(State, name)`)
+or quoted.
+
+### Descendants
+
+#### `descendants(Type)` — Every `Type` at any depth below the scope
+
+A concept name as a collection means the scope's direct children of that concept. When the nodes
+sit deeper, in nested folders or sub-models, use `descendants`:
+
+```
+// Every requirement in this requirements model or any requirements model inside it has an Id
+forall r in descendants(Requirement): r.Id != ""
+
+// No two of them share one
+unique(descendants(Requirement), Id)
 ```
 
 ### Graph Functions
