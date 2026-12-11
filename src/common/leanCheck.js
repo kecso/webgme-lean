@@ -684,6 +684,7 @@
         var types = options && options.types || {};
         var rootId = options && options.rootId;
         var domainImport = options && options.domainImport || 'Generated.Domain';
+        var constraintsImport = options && options.constraintsImport || 'Generated.Constraints';
         var namespace = (domainSource.match(/^namespace\s+(\S+)/m) || [])[1] || 'Domain';
         var parsed;
         var modelBody = [];
@@ -745,11 +746,15 @@
             error: '',
             proved: (parsed.constraints || []).length,
             namespace: namespace,
-            // Types, meta rules, and constraint defs — stable when META and constraints are fixed.
-            domainModule: domainSource.replace(/\s*$/, '') + '\n\n' +
-                constraintDefs.join('\n') + '\nend ' + namespace + '\n',
-            // Instance nodes and the theorems that apply the domain to this model.
-            modelModule: 'import ' + domainImport + '\n\n' +
+            // Types and META rules: changes only with the META.
+            domainModule: domainSource.replace(/\s*$/, '') + '\n\nend ' + namespace + '\n',
+            // Constraint defs over the domain: changes with the constraint text.
+            constraintsModule: 'import ' + domainImport + '\n\n' +
+                'namespace ' + namespace + '\n\n' +
+                constraintDefs.join('\n') +
+                '\nend ' + namespace + '\n',
+            // Instance nodes and the theorems that apply the constraints to this model.
+            modelModule: 'import ' + constraintsImport + '\n\n' +
                 'namespace ' + namespace + '\n\n' +
                 modelBody.concat(theorems).join('\n') +
                 '\nend ' + namespace + '\n',

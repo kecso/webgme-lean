@@ -193,60 +193,83 @@ define([
     }
 
     /**
-     * Compile Domain.lean when needed, then check the model module against it.
-     * Lake reuses Generated/Domain.olean when the domain text is unchanged.
+     * Write the three generated modules and check the model against them.
+     *
+     *   Generated/Domain.lean       types and META rules       (changes with the META)
+     *   Generated/Constraints.lean  constraint defs            (changes with the constraint text)
+     *   Generated/Check.lean        the model and its theorems (changes every run)
+     *
+     * Each module is rewritten only when its text changes, so Lake reuses Domain.olean while
+     * constraints are edited, and both .olean files while only the model changes.
      */
     function runIncrementalCheck(program, leanDir) {
         var generatedDir = path.join(leanDir, 'Generated');
         var domainPath = path.join(generatedDir, 'Domain.lean');
+        var constraintsPath = path.join(generatedDir, 'Constraints.lean');
         var checkPath = path.join(generatedDir, 'Check.lean');
-        var hashPath = path.join(generatedDir, 'Domain.hash');
-        var domainHash = sha256(program.domainModule);
-        var domainChanged = writeIfChanged(domainPath, program.domainModule);
-        var storedHash = null;
+        var hashPath = path.join(generatedDir, 'modules.hash');
+        var hashes = {
+            domain: sha256(program.domainModule),
+            constraints: sha256(program.constraintsModule)
+        };
+        var stored = {};
+        var domainChanged;
+        var constraintsChanged;
         try {
-            storedHash = fs.readFileSync(hashPath, 'utf8').trim();
+            stored = JSON.parse(fs.readFileSync(hashPath, 'utf8'));
         } catch (err) {
-            storedHash = null;
+            stored = {};
         }
-        if (domainChanged || storedHash !== domainHash) {
-            domainChanged = true;
-        }
+        domainChanged = writeIfChanged(domainPath, program.domainModule) || stored.domain !== hashes.domain;
+        constraintsChanged = writeIfChanged(constraintsPath, program.constraintsModule) ||
+            stored.constraints !== hashes.constraints;
         writeIfChanged(checkPath, program.modelModule);
 
-        function checkModel(domainBuild) {
+        function result(code, stdout, stderr, command) {
+            return {
+                code: code,
+                stdout: stdout || '',
+                stderr: stderr || '',
+                command: command,
+                domainRebuilt: domainChanged,
+                constraintsRebuilt: domainChanged || constraintsChanged,
+                checkPath: checkPath,
+                domainPath: domainPath,
+                constraintsPath: constraintsPath
+            };
+        }
+
+        function checkModel(build) {
+            var prefix = build ? 'lake build Generated.Constraints && ' : '';
             return runCommand(['lake', 'env', 'lean', checkPath], leanDir).then(function (lean) {
-                return {
-                    code: lean.code,
-                    stdout: ((domainBuild && domainBuild.stdout) || '') + (lean.stdout || ''),
-                    stderr: ((domainBuild && domainBuild.stderr) || '') + (lean.stderr || ''),
-                    command: 'lake build Generated.Domain && lake env lean ' + checkPath,
-                    domainRebuilt: !!(domainBuild && domainBuild.rebuilt),
-                    checkPath: checkPath,
-                    domainPath: domainPath
-                };
+                return result(lean.code,
+                    ((build && build.stdout) || '') + (lean.stdout || ''),
+                    ((build && build.stderr) || '') + (lean.stderr || ''),
+                    prefix + 'lake env lean ' + checkPath);
             });
         }
 
-        if (!domainChanged) {
+        if (!domainChanged && !constraintsChanged) {
             return checkModel(null);
         }
-        return runCommand(['lake', 'build', 'Generated.Domain'], leanDir).then(function (build) {
+        // Building Constraints builds Domain first, and Lake skips Domain when it is unchanged.
+        return runCommand(['lake', 'build', 'Generated.Constraints'], leanDir).then(function (build) {
             if (build.code !== 0) {
-                return {
-                    code: build.code,
-                    stdout: build.stdout,
-                    stderr: build.stderr,
-                    command: 'lake build Generated.Domain',
-                    domainRebuilt: true,
-                    checkPath: checkPath,
-                    domainPath: domainPath
-                };
+                return result(build.code, build.stdout, build.stderr, 'lake build Generated.Constraints');
             }
-            fs.writeFileSync(hashPath, domainHash + '\n');
-            build.rebuilt = true;
+            fs.writeFileSync(hashPath, JSON.stringify(hashes) + '\n');
             return checkModel(build);
         });
+    }
+
+    function reuseNote(lean) {
+        if (lean.domainRebuilt) {
+            return 'Domain.lean and Constraints.lean were rebuilt; Check.lean was checked against them.';
+        }
+        if (lean.constraintsRebuilt) {
+            return 'Domain.olean was reused; Constraints.lean was rebuilt; Check.lean was checked against it.';
+        }
+        return 'Domain.olean and Constraints.olean were reused; only Check.lean was elaborated.';
     }
 
     function leanLines(output) {
@@ -502,6 +525,9 @@ define([
                 if (program && program.domainModule) {
                     files['Domain.lean'] = program.domainModule;
                 }
+                if (program && program.constraintsModule) {
+                    files['Constraints.lean'] = program.constraintsModule;
+                }
                 if (program && program.modelModule) {
                     files['Check.lean'] = program.modelModule;
                 }
@@ -568,8 +594,9 @@ define([
                             self.createMessage(self.activeNode, failure.detail, 'error');
                         });
                     }
-                    self.logger.info('Lean exited ' + lean.code +
-                        (lean.domainRebuilt ? ' (domain rebuilt)' : ' (domain reused)'));
+                    self.logger.info('Lean exited ' + lean.code + ' (' +
+                        (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
+                            ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
                 }
                 var summaryPromise = lean.code === 0 || lean.code === 127
                     ? Promise.resolve('')
@@ -579,9 +606,7 @@ define([
                         code: lean.code,
                         command: lean.command,
                         cwd: leanDir,
-                        note: lean.domainRebuilt
-                            ? 'Domain.lean was rebuilt; Check.lean was checked against it.'
-                            : 'Domain.olean was reused; only Check.lean was elaborated.',
+                        note: reuseNote(lean),
                         stdout: lean.stdout,
                         stderr: lean.stderr
                     }), function () {

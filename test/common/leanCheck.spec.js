@@ -132,13 +132,13 @@ var text = [
     'count(Item) == 1'
 ].join('\n');
 
-function programFor(count) {
+function programFor(count, constraintText) {
     return leanCheck.buildProgram({
         domainSource: domain,
         scopeType: 'Box',
         rootId: '/box',
         nodes: box(count),
-        text: text,
+        text: constraintText || text,
         types: types
     });
 }
@@ -174,12 +174,15 @@ describe('leanCheck', function () {
         assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_child_type_holds') !== -1);
         assert.ok(program.source.trim().endsWith('end Demo'));
-        assert.ok(/def ExactlyOne \(checked : Box\)(?: \[\_Contained Box Item\])? : Bool :=/
-            .test(program.domainModule));
-        assert.ok(program.domainModule.indexOf('[_Contained Box Item]') !== -1);
+        assert.ok(program.domainModule.indexOf('def ExactlyOne') === -1);
         assert.ok(program.domainModule.indexOf('theorem ExactlyOne_holds') === -1);
         assert.ok(program.domainModule.trim().endsWith('end Demo'));
-        assert.ok(program.modelModule.indexOf('import Generated.Domain') === 0);
+        assert.ok(program.constraintsModule.indexOf('import Generated.Domain') === 0);
+        assert.ok(/def ExactlyOne \(checked : Box\) \[_Contained Box Item\] : Bool :=/
+            .test(program.constraintsModule));
+        assert.ok(program.constraintsModule.indexOf('theorem ExactlyOne_holds') === -1);
+        assert.ok(program.constraintsModule.trim().endsWith('end Demo'));
+        assert.ok(program.modelModule.indexOf('import Generated.Constraints') === 0);
         assert.ok(program.modelModule.indexOf('def checkedModel : Box :=') !== -1);
         assert.ok(program.modelModule.indexOf('theorem ExactlyOne_holds') !== -1);
         assert.ok(program.modelModule.indexOf('def ExactlyOne (checked : Box)') === -1);
@@ -311,43 +314,62 @@ describe('leanCheck', function () {
         });
     });
 
-    it('reuses a compiled Domain.olean when only the instance changes', function () {
+    it('reuses Domain.olean and Constraints.olean when only the instance changes', function () {
         var leanDir = path.join(__dirname, '../../lean');
-        var generatedDir = path.join(leanDir, 'Generated');
-        var domainPath = path.join(generatedDir, 'Domain.lean');
-        var checkPath = path.join(generatedDir, 'Check.lean');
         var pass = programFor(1);
         var fail = programFor(2);
+        var before;
         if (!fs.existsSync(path.join(leanDir, 'lean-toolchain'))) {
             this.skip();
         }
         assert.strictEqual(pass.ok, true, pass.error);
         assert.strictEqual(fail.ok, true, fail.error);
         assert.strictEqual(pass.domainModule, fail.domainModule);
-        fs.mkdirSync(generatedDir, {recursive: true});
-        fs.writeFileSync(domainPath, pass.domainModule);
-        return runCommand(['lake', 'build', 'Generated.Domain'], leanDir).then(function (build) {
-            var olean = path.join(leanDir, '.lake/build/lib/Generated/Domain.olean');
-            var firstMtime;
-            assert.strictEqual(build.code, 0, build.output);
-            assert.ok(fs.existsSync(olean), 'Domain.olean should exist after the first build');
-            firstMtime = fs.statSync(olean).mtimeMs;
-            fs.writeFileSync(checkPath, pass.modelModule);
-            return runCommand(['lake', 'env', 'lean', checkPath], leanDir).then(function (first) {
-                assert.strictEqual(first.code, 0, first.output);
-                return runCommand(['lake', 'build', 'Generated.Domain'], leanDir).then(function (rebuild) {
-                    assert.strictEqual(rebuild.code, 0, rebuild.output);
-                    assert.strictEqual(fs.statSync(olean).mtimeMs, firstMtime,
-                        'Domain.olean should not be rewritten when Domain.lean is unchanged');
-                    fs.writeFileSync(checkPath, fail.modelModule);
-                    return runCommand(['lake', 'env', 'lean', checkPath], leanDir).then(function (second) {
-                        assert.notStrictEqual(second.code, 0);
-                        assert.match(second.output, /ExactlyOne_holds|rfl/);
-                    });
-                });
-            });
+        assert.strictEqual(pass.constraintsModule, fail.constraintsModule);
+        return buildModules(leanDir, pass).then(function () {
+            before = oleanTimes(leanDir);
+            return checkModule(leanDir, pass);
+        }).then(function (first) {
+            assert.strictEqual(first.code, 0, first.output);
+            return buildModules(leanDir, fail);
+        }).then(function () {
+            assert.deepStrictEqual(oleanTimes(leanDir), before,
+                'neither .olean should be rewritten when only the instance changes');
+            return checkModule(leanDir, fail);
+        }).then(function (second) {
+            assert.notStrictEqual(second.code, 0);
+            assert.match(second.output, /ExactlyOne_holds|rfl/);
         });
     });
+
+    it('reuses Domain.olean when only the constraints change', function () {
+        var leanDir = path.join(__dirname, '../../lean');
+        var first = programFor(2);
+        var edited = programFor(2, [
+            'constraintset DemoConstraints for Box',
+            'constraint «At least one item» [error]',
+            'count(Item) >= 1'
+        ].join('\n'));
+        var before;
+        if (!fs.existsSync(path.join(leanDir, 'lean-toolchain'))) {
+            this.skip();
+        }
+        assert.strictEqual(edited.ok, true, edited.error);
+        assert.strictEqual(first.domainModule, edited.domainModule);
+        assert.notStrictEqual(first.constraintsModule, edited.constraintsModule);
+        return buildModules(leanDir, first).then(function () {
+            before = oleanTimes(leanDir);
+            return buildModules(leanDir, edited);
+        }).then(function () {
+            var after = oleanTimes(leanDir);
+            assert.strictEqual(after.domain, before.domain, 'Domain.olean should be reused');
+            assert.notStrictEqual(after.constraints, before.constraints, 'Constraints.olean should be rebuilt');
+            return checkModule(leanDir, edited);
+        }).then(function (check) {
+            assert.strictEqual(check.code, 0, check.output);
+        });
+    });
+
 });
 
 function runCommand(args, cwd) {
@@ -362,4 +384,34 @@ function runCommand(args, cwd) {
             resolve({code: code, output: stderr || stdout});
         });
     });
+}
+
+function writeIfChanged(filePath, contents) {
+    var previous = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
+    if (previous !== contents) {
+        fs.mkdirSync(path.dirname(filePath), {recursive: true});
+        fs.writeFileSync(filePath, contents);
+    }
+}
+
+function buildModules(leanDir, program) {
+    writeIfChanged(path.join(leanDir, 'Generated/Domain.lean'), program.domainModule);
+    writeIfChanged(path.join(leanDir, 'Generated/Constraints.lean'), program.constraintsModule);
+    return runCommand(['lake', 'build', 'Generated.Constraints'], leanDir).then(function (build) {
+        assert.strictEqual(build.code, 0, build.output);
+    });
+}
+
+function checkModule(leanDir, program) {
+    var checkPath = path.join(leanDir, 'Generated/Check.lean');
+    fs.writeFileSync(checkPath, program.modelModule);
+    return runCommand(['lake', 'env', 'lean', checkPath], leanDir);
+}
+
+function oleanTimes(leanDir) {
+    var lib = path.join(leanDir, '.lake/build/lib/Generated');
+    return {
+        domain: fs.statSync(path.join(lib, 'Domain.olean')).mtimeMs,
+        constraints: fs.statSync(path.join(lib, 'Constraints.olean')).mtimeMs
+    };
 }
