@@ -43,8 +43,8 @@ Measured on BlueROV (`/2/k/h/D`, 30 requirements, one constraint):
 
 The remaining seconds are Lean loading the compiled modules and elaborating the instance.
 
-There is one `lean/Generated/` folder per Lean project. Checks of another project replace
-its modules, and two checks running at the same time can overwrite each other's files.
+There is one `lean/Generated/` folder per Lean project, which assumes one user checking one
+project at a time. See [Several users](#several-users-future-work).
 
 ## What still scales with model size
 
@@ -60,6 +60,39 @@ Those steps grow with the instance. Domain reuse mainly helps when the META/cons
 - Small models (examples, hundreds of nodes): domain reuse is a modest win; total time is dominated by Lean startup and instance elaboration.
 - Large models (tens of thousands of objects): instance elaboration and `rfl` reduction dominate on the Lean path. For edit-time incrementality on large instances, use the Datalog architecture in [datalog-incrementality.md](./datalog-incrementality.md); keep Lean for audits and certificates.
 - Unchanged model, META and constraints: the plugin still rechecks `Check.lean`.
+
+## Several users (future work)
+
+The current layout is for one user. Not implemented yet:
+
+**What goes wrong with several users**
+
+- **Different projects or constraint sets evict each other.** Every check writes the same
+  three files, so checking project A, then B, then A rebuilds A's domain twice. With a large
+  META that is about 40 s each time.
+- **Concurrent checks overwrite each other.** Two checks started together write `Domain.lean`,
+  `Constraints.lean` and `Check.lean` and run Lake in the same folder. One can check the other's
+  model, or read a module while Lake rebuilds it.
+- **When webgme-lean is a dependency**, `Generated/` is written inside the installed package
+  (`node_modules/webgme-lean/lean`), so every app on the machine that uses that copy shares it.
+
+**Proposed design**
+
+1. **Name the modules by content.** Put the domain at `Generated/D<hash>/Domain.lean`, where
+   `<hash>` is the hash of the domain text. Put the constraints at
+   `Generated/D<hash>/C<hash>/Constraints.lean`, with the hash of the constraint text. Equal
+   inputs then share `.olean` files, across users and projects, and different inputs never
+   replace each other.
+2. **Give each run its own check module** (`Check_<run id>.lean`), deleted after the run.
+3. **Build one domain at a time.** Hold a lock file per domain folder while
+   `lake build` runs. Checks that only read built `.olean` files need no lock.
+4. **Let the app choose the folder.** Keep generated files out of the installed package, in a
+   folder the app configures. `WEBGME_LEAN_DIR` covers the toolchain today; add a separate
+   setting for generated modules.
+5. **Clean up old modules.** Remove folders not used for some time (least recently used), so
+   the cache does not grow without bound.
+
+Until then, run one server per user, or check one project at a time.
 
 ## Manual check with Lake
 
