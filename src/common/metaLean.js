@@ -192,11 +192,10 @@ define([
         return name || 'Domain';
     }
 
-    function collectConcepts(client) {
+    /** Path → key of every META node (docs/naming.md), the same keys the server uses. */
+    function conceptKeys(client) {
         var metaNodes = client.getAllMetaNodes(true) || {};
-        var nodes = [];
         var keys = {};
-
         leanFix.conceptKeys(Object.keys(metaNodes).filter(function (path) {
             return metaNodes[path];
         }).map(function (path) {
@@ -210,6 +209,13 @@ define([
         })).forEach(function (key, path) {
             keys[path] = key;
         });
+        return keys;
+    }
+
+    function collectConcepts(client) {
+        var metaNodes = client.getAllMetaNodes(true) || {};
+        var nodes = [];
+        var keys = conceptKeys(client);
 
         Object.keys(metaNodes).forEach(function (path) {
             var node = metaNodes[path];
@@ -252,6 +258,7 @@ define([
     }
 
     return {
+        conceptKeys: conceptKeys,
         generateFix: generateFix,
         vocabulary: vocabulary
     };

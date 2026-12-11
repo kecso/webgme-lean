@@ -10,12 +10,14 @@ define([
     'js/Constants',
     'js/Utils/GMEConcepts',
     'js/NodePropertyNames',
-    'webgme-lean/constraintCheck'
+    'webgme-lean/constraintCheck',
+    'webgme-lean/metaLean'
 ], function (
     CONSTANTS,
     GMEConcepts,
     nodePropertyNames,
-    constraintCheck
+    constraintCheck,
+    metaLean
 ) {
     'use strict';
 
@@ -323,7 +325,9 @@ define([
     };
 
     LeanEditorControl.prototype._concepts = function () {
+        // Concepts are offered by key (docs/naming.md), so ones that share a name stay apart.
         var meta = this._client.getAllMetaNodes(true) || {};
+        var keys = metaLean.conceptKeys(this._client);
         var list = [];
         Object.keys(meta).forEach(function (path) {
             var node = meta[path];
@@ -331,7 +335,7 @@ define([
             if (!name || name === 'FCO' || name === 'META') {
                 return;
             }
-            list.push({name: name, path: path});
+            list.push({name: keys[path], path: path});
         });
         list.sort(function (a, b) {
             return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
