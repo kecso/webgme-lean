@@ -4,7 +4,7 @@ The ConstraintManager writes a Lean namespace from the open project's META. That
 
 Names (concepts, members, generated declarations) follow [naming.md](naming.md): a concept is named by its key, and anything that is not a plain Lean identifier is written in `«…»`.
 
-The namespace is the project name. Constraints are definitions of the main type, the concept the metamodel treats as the model (for the statechart example, `StateChart`).
+The namespace is the project name. Constraints are propositions about the main type, the concept the metamodel treats as the model (for the statechart example, `StateChart`); see [Constraints](#constraints).
 
 ## Concepts
 
@@ -41,6 +41,41 @@ def _StateChart_child_cardinality (m : StateChart) : Bool :=
 The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
 
 The model section defines `resolve` and proves every rule whose argument is that node's concept. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+
+## Constraints
+
+A constraint from the dialect becomes a proposition about the scope concept, together with an
+instance that makes it decidable. For each model, the check is one theorem proved by `decide`:
+
+```lean
+def EveryRequirementHasId (checked : Requirements_Model) : Prop :=
+  (∀ r ∈ (_Contained.children (child := Requirement) checked), ((r).Id ≠ ""))
+
+instance (checked : Requirements_Model) : Decidable (EveryRequirementHasId checked) := by
+  unfold EveryRequirementHasId; infer_instance
+
+theorem EveryRequirementHasId_holds : EveryRequirementHasId checkedModel := by decide
+```
+
+The theorem's statement is the constraint as a reader would state it, so nothing else needs to be
+trusted about the check: `decide` evaluates the `Decidable` instance, and Lean's kernel checks the
+resulting proof. When the constraint does not hold, Lean reports
+`tactic 'decide' proved that the proposition EveryRequirementHasId checkedModel is false`.
+
+The translation:
+
+| Dialect | Lean |
+| --- | --- |
+| `forall x in T: body`, `… where cond:` | `∀ x ∈ children, body`, `∀ x ∈ children, cond → body` |
+| `exists x in T: body`, `… where cond:` | `∃ x ∈ children, body`, `∃ x ∈ children, cond ∧ body` |
+| `and`, `or`, `implies`, `not` | `∧`, `∨`, `→`, `¬` |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` on strings, integers and booleans | `=`, `≠`, `<`, `≤`, `>`, `≥` |
+| `true`, `false` | `True`, `False` |
+| Anything else: node identity, `null` checks, `in`, `isEmpty`, floats | `(boolean expression) = true` |
+
+The last row covers comparisons whose `==` is not Lean's `=`: nodes compare by `_id` through a
+`BEq` instance, and `Float` has no decidable equality. Those stay boolean, stated as `= true`, so
+they are decided the same way but read less naturally.
 
 ## Where to write constraints
 

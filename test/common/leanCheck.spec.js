@@ -178,7 +178,7 @@ describe('leanCheck', function () {
         assert.ok(program.domainModule.indexOf('theorem ExactlyOne_holds') === -1);
         assert.ok(program.domainModule.trim().endsWith('end Demo'));
         assert.ok(program.constraintsModule.indexOf('import Generated.Domain') === 0);
-        assert.ok(/def ExactlyOne \(checked : Box\) \[_Contained Box Item\] : Bool :=/
+        assert.ok(/def ExactlyOne \(checked : Box\) \[_Contained Box Item\] : Prop :=/
             .test(program.constraintsModule));
         assert.ok(program.constraintsModule.indexOf('theorem ExactlyOne_holds') === -1);
         assert.ok(program.constraintsModule.trim().endsWith('end Demo'));
@@ -204,9 +204,9 @@ describe('leanCheck', function () {
             types: types
         });
         assert.strictEqual(program.ok, true, program.error);
-        assert.ok(program.source.indexOf('fun e1 =>') !== -1);
-        assert.ok(program.source.indexOf('fun e2 =>') !== -1);
-        assert.ok(program.source.indexOf('e1 != e2') !== -1);
+        assert.ok(program.source.indexOf('∃ e1 ∈') !== -1);
+        assert.ok(program.source.indexOf('∃ e2 ∈') !== -1);
+        assert.ok(program.source.indexOf('((e1 != e2) = true)') !== -1);
     });
 
     it('rejects a definition, which Lean does not encode yet', function () {
@@ -310,7 +310,7 @@ describe('leanCheck', function () {
         }
         return runLean(program.source).then(function (result) {
             assert.notStrictEqual(result.code, 0);
-            assert.match(result.output, /ExactlyOne_holds|rfl/);
+            assert.match(result.output, /ExactlyOne checkedModel\n+is false/);
         });
     });
 
@@ -338,7 +338,7 @@ describe('leanCheck', function () {
             return checkModule(leanDir, fail);
         }).then(function (second) {
             assert.notStrictEqual(second.code, 0);
-            assert.match(second.output, /ExactlyOne_holds|rfl/);
+            assert.match(second.output, /ExactlyOne checkedModel\n+is false/);
         });
     });
 

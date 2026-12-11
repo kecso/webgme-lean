@@ -377,6 +377,139 @@
         throw new Error('Cannot translate this expression to Lean.');
     }
 
+    // Lean types whose `==` agrees with `=`, so a comparison can be stated as a proposition.
+    var PROP_EQ_TYPES = {String: true, Int: true, Nat: true, Bool: true};
+
+    function attributeType(expr, env, types) {
+        var bound;
+        var found = null;
+        if (expr.name === 'name') {
+            return 'String';
+        }
+        bound = expr.expr && expr.expr.k === 'name' ? boundVar(env, expr.expr.name) : null;
+        if (!bound) {
+            return null;
+        }
+        inherited(types, bound.typeName, 'attributes').forEach(function (attribute) {
+            if (attribute.name === expr.name) {
+                found = attribute.leanType || 'String';
+            }
+        });
+        return found;
+    }
+
+    // The Lean type of a value expression, when it is a plain value we can compare with `=`.
+    function valueType(expr, env, types) {
+        if (!expr) {
+            return null;
+        }
+        if (expr.k === 'str') {
+            return 'String';
+        }
+        if (expr.k === 'num') {
+            return Number.isInteger(expr.v) ? 'Nat' : 'Float';
+        }
+        if (expr.k === 'bool') {
+            return 'Bool';
+        }
+        if (expr.k === 'attr' && expr.name !== 'parent' && expr.name !== 'children') {
+            return attributeType(expr, env, types);
+        }
+        if (expr.k === 'call' && expr.name === 'count') {
+            return 'Nat';
+        }
+        return null;
+    }
+
+    function comparable(expr, env, types) {
+        var left = valueType(expr.left, env, types);
+        var right = valueType(expr.right, env, types);
+        if (!left || !right || !PROP_EQ_TYPES[left] || !PROP_EQ_TYPES[right]) {
+            return false;
+        }
+        // Nat literals compare with Int attributes; otherwise the types must match.
+        return left === right || (left === 'Nat' && right === 'Int') || (left === 'Int' && right === 'Nat');
+    }
+
+    // A constraint as a proposition: the statement Lean proves for the model. Connectives and
+    // quantifiers become ∧ ∨ ¬ → ∀ ∃; comparisons of strings and numbers become = ≠ < ≤.
+    // Anything else (node identity, null checks, membership, floats) is stated as
+    // `(boolean expression) = true`, which is still decidable but less readable.
+    function translateProp(expr, env, types, scopeType) {
+        var left;
+        var right;
+        if (expr.k === 'bool') {
+            return expr.v ? 'True' : 'False';
+        }
+        if (expr.k === 'not') {
+            return '¬(' + translateProp(expr.expr, env, types, scopeType) + ')';
+        }
+        if (expr.k === 'quant') {
+            return translateQuantProp(expr, env, types, scopeType);
+        }
+        if (expr.k === 'bin') {
+            if (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies') {
+                left = translateProp(expr.left, env, types, scopeType);
+                right = translateProp(expr.right, env, types, scopeType);
+                return '(' + left + ' ' + {and: '∧', or: '∨', implies: '→'}[expr.op] + ' ' + right + ')';
+            }
+            if (['==', '!=', '<', '>', '<=', '>='].indexOf(expr.op) !== -1 && comparable(expr, env, types)) {
+                left = translateExpr(expr.left, env, types, scopeType);
+                right = translateExpr(expr.right, env, types, scopeType);
+                return '(' + left + ' ' + {'==': '=', '!=': '≠', '<': '<', '>': '>', '<=': '≤', '>=': '≥'}[expr.op] +
+                    ' ' + right + ')';
+            }
+        }
+        return '(' + wrapped(translateExpr(expr, env, types, scopeType)) + ' = true)';
+    }
+
+    // The term in parentheses, unless one pair already encloses all of it.
+    function wrapped(term) {
+        var depth = 0;
+        var i;
+        if (term.charAt(0) === '(' && term.charAt(term.length - 1) === ')') {
+            for (i = 0; i < term.length; i += 1) {
+                depth += term.charAt(i) === '(' ? 1 : term.charAt(i) === ')' ? -1 : 0;
+                if (depth === 0 && i < term.length - 1) {
+                    break;
+                }
+            }
+            if (i === term.length) {
+                return term;
+            }
+        }
+        return '(' + term + ')';
+    }
+
+    function translateQuantProp(expr, env, types, scopeType) {
+        var leanVar = leanIdent(expr.variable);
+        var elementType = expr.domain;
+        var contained = containedNames(types, scopeType);
+        var chain;
+        var index;
+        if (!contained[expr.domain]) {
+            chain = typeChain(types, expr.domain);
+            for (index = 1; index < chain.length; index += 1) {
+                if (contained[chain[index]]) {
+                    elementType = chain[index];
+                    break;
+                }
+            }
+        }
+        var next = {
+            model: env.model,
+            vars: Object.create(env.vars)
+        };
+        next.vars[expr.variable] = {lean: leanVar, typeName: elementType};
+        var list = collection(types, scopeType, expr.domain, env.model);
+        var body = translateProp(expr.body, next, types, scopeType);
+        if (expr.condition) {
+            var cond = translateProp(expr.condition, next, types, scopeType);
+            body = expr.q === 'forall' ? '(' + cond + ' → ' + body + ')' : '(' + cond + ' ∧ ' + body + ')';
+        }
+        return '(' + (expr.q === 'forall' ? '∀ ' : '∃ ') + leanVar + ' ∈ ' + list + ', ' + body + ')';
+    }
+
     function looksOptionalNone(expr, env, types) {
         return receiverPointer(expr.left, env, types).optional ||
             receiverPointer(expr.right, env, types).optional;
@@ -722,15 +855,20 @@
             modelBody.push(emitContained(scopeType, types, nodes, rootId));
             env = {model: 'checked', vars: {}};
             (parsed.constraints || []).forEach(function (constraint) {
-                var expr = translateExpr(constraint.body, env, types, scopeType);
+                var expr = translateProp(constraint.body, env, types, scopeType);
                 var binders = containedInstanceBinders(types, scopeType, [constraint]);
-                constraintDefs.push('def ' + leanIdent(constraint.name) +
-                    ' (checked : ' + leanIdent(scopeType) + ')' +
-                    (binders ? ' ' + binders : '') + ' : Bool :=');
+                var params = ' (checked : ' + leanIdent(scopeType) + ')' + (binders ? ' ' + binders : '');
+                // The constraint is the proposition itself. `decide` proves it for one model, and
+                // Lean's kernel checks that proof; no separate executable check has to be trusted.
+                constraintDefs.push('def ' + leanIdent(constraint.name) + params + ' : Prop :=');
                 constraintDefs.push('  ' + expr);
                 constraintDefs.push('');
+                constraintDefs.push('instance' + params + ' : Decidable (' +
+                    leanIdent(constraint.name) + ' checked) := by');
+                constraintDefs.push('  unfold ' + leanIdent(constraint.name) + '; infer_instance');
+                constraintDefs.push('');
                 theorems.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
-                    leanIdent(constraint.name) + ' checkedModel = true := rfl');
+                    leanIdent(constraint.name) + ' checkedModel := by decide');
                 theorems.push('');
             });
             metaTheorems(domainSource, nodes, rootId).forEach(function (line) {

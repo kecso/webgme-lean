@@ -24,8 +24,8 @@ only the part that changed.
 | Field | File | Contents | Imports | Changes when |
 | --- | --- | --- | --- | --- |
 | `domainModule` | `Generated/Domain.lean` | META types and META rules | | The META changes |
-| `constraintsModule` | `Generated/Constraints.lean` | Constraint `def`s | `Generated.Domain` | The constraint text changes |
-| `modelModule` | `Generated/Check.lean` | Node values, `resolve`, `_Contained`, `theorem … := rfl` | `Generated.Constraints` | Every run |
+| `constraintsModule` | `Generated/Constraints.lean` | Constraint propositions and their `Decidable` instances | `Generated.Domain` | The constraint text changes |
+| `modelModule` | `Generated/Check.lean` | Node values, `resolve`, `_Contained`, `theorem … := by decide` (constraints) and `… := rfl` (META rules) | `Generated.Constraints` | Every run |
 | `source` | `model.lean` in the run record | All of the above in one file | | Any of them changes |
 
 `CheckWithLean` writes the three files under `lean/Generated/`, each only when its text
@@ -51,7 +51,7 @@ project at a time. See [Several users](#several-users-future-work).
 Caching the domain does **not** remove the cost of:
 
 1. Elaborating tens of thousands of node `def`s in `Check.lean`
-2. Reducing each `theorem … := rfl` over that instance
+2. Deciding each constraint theorem (`by decide`) and reducing each META rule theorem (`rfl`) over that instance
 
 Those steps grow with the instance. Domain reuse mainly helps when the META/constraint surface is large relative to a single edit, or when you re-check many models against one domain.
 
