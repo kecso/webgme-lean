@@ -114,6 +114,25 @@ define([
         return types;
     }
 
+    /**
+     * The Lean project the generated file is checked in: WEBGME_LEAN_DIR, else the app's own
+     * lean/, else the one shipped with webgme-lean when the app depends on it.
+     */
+    function leanDirectory() {
+        var candidates = [
+            process.env.WEBGME_LEAN_DIR,
+            path.join(process.cwd(), 'lean'),
+            path.join(process.cwd(), 'node_modules', 'webgme-lean', 'lean')
+        ].filter(Boolean);
+        var i;
+        for (i = 0; i < candidates.length; i += 1) {
+            if (fs.existsSync(path.join(candidates[i], 'lean-toolchain'))) {
+                return candidates[i];
+            }
+        }
+        return candidates[0];
+    }
+
     function projectName(plugin) {
         var id = plugin.projectId || plugin.projectName || 'Domain';
         return String(id).split('+').pop() || 'Domain';
@@ -309,7 +328,7 @@ define([
         var stored = constraintCheck.readStored(self.core.getRegistry(self.rootNode, 'constraints'));
         var scope = config.scope || stored.scope || constraintCheck.DEFAULT_SCOPE;
         var text = constraintCheck.ensureHeader(config.text || stored.text, scope);
-        var leanDir = path.join(process.cwd(), 'lean');
+        var leanDir = leanDirectory();
 
         if (!self.activeNode) {
             callback(new Error('Choose a model to check with Lean.'), self.result);
@@ -375,7 +394,7 @@ define([
                 return;
             }
             if (!fs.existsSync(path.join(leanDir, 'lean-toolchain'))) {
-                callback(new Error('The Lean toolchain is not in the lean directory. Run lake update there.'), self.result);
+                callback(new Error('No Lean project found. Set WEBGME_LEAN_DIR, or run lake update in lean/.'), self.result);
                 return;
             }
 
