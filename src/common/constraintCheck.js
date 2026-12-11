@@ -34,15 +34,26 @@ var TWO = {
     '=>': true
 };
 
+// Set by the module loader at the bottom of this file.
+var leanFix;
+
 var DEFAULT_SCOPE = 'ROOT';
 var DEFAULT_SET_NAME = 'Constraints';
-var HEADER_NAMED = /constraintset\s+([A-Za-z_]\w*)\s+for\s+[A-Za-z_]\w*/;
-var HEADER_AT_START = /^[ \t]*constraintset\s+[A-Za-z_]\w*\s+for\s+[A-Za-z_]\w*[ \t]*\r?\n?/;
-var HEADER_ANYWHERE = /[ \t]*constraintset\s+[A-Za-z_]\w*\s+for\s+[A-Za-z_]\w*[ \t]*\r?\n?/;
+// The scope after `for` may be a quoted concept key (docs/naming.md).
+var SCOPE = '(?:[A-Za-z_]\\w*|«[^»\\n]*»)';
+var HEADER_NAMED = new RegExp('constraintset\\s+([A-Za-z_]\\w*)\\s+for\\s+' + SCOPE);
+var HEADER_AT_START = new RegExp('^[ \\t]*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+' + SCOPE + '[ \\t]*\\r?\\n?');
+var HEADER_ANYWHERE = new RegExp('[ \\t]*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+' + SCOPE + '[ \\t]*\\r?\\n?');
 
+function unquote(word) {
+    var text = String(word || '');
+    return text.charAt(0) === '«' && text.charAt(text.length - 1) === '»' ? text.slice(1, -1) : text;
+}
+
+/** The concept key a constraint set is for, without quotes. */
 function scopeInText(text) {
-    var match = String(text || '').match(/^\s*constraintset\s+[A-Za-z_]\w*\s+for\s+([A-Za-z_]\w*)/m);
-    return match ? match[1] : '';
+    var match = String(text || '').match(new RegExp('^\\s*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+(' + SCOPE + ')', 'm'));
+    return match ? unquote(match[1]) : '';
 }
 
 function ensureHeader(text, scope) {
@@ -50,7 +61,7 @@ function ensureHeader(text, scope) {
     var found = source.match(HEADER_NAMED);
     var useScope = scope || scopeInText(source) || DEFAULT_SCOPE;
     var name = found ? found[1] : DEFAULT_SET_NAME;
-    var line = 'constraintset ' + name + ' for ' + useScope;
+    var line = 'constraintset ' + name + ' for ' + leanFix.leanAtom(useScope);
     var body = source;
 
     if (HEADER_AT_START.test(source)) {
@@ -155,6 +166,16 @@ function tokenize(text) {
             }
             tokens.push({k: 'num', v: Number(text.slice(i, j)), at: i});
             i = j;
+            continue;
+        }
+        if (c === '«') {
+            // A quoted name: everything up to », as in Lean (docs/naming.md).
+            j = text.indexOf('»', i + 1);
+            if (j === -1 || text.slice(i + 1, j).indexOf('\n') !== -1) {
+                throw fail(i, 'A name opened with « is not closed with » on the same line.');
+            }
+            tokens.push({k: 'ident', v: text.slice(i + 1, j), at: i});
+            i = j + 1;
             continue;
         }
         if (/[A-Za-z_]/.test(c)) {
@@ -433,9 +454,11 @@ var api = {
 };
 
 if (typeof module === 'object' && module && module.exports) {
+    leanFix = require('./leanFix');
     module.exports = api;
 } else if (typeof define === 'function' && define.amd) {
-    define([], function () {
+    define(['webgme-lean/leanFix'], function (loaded) {
+        leanFix = loaded;
         return api;
     });
 }

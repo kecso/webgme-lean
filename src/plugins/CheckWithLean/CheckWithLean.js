@@ -43,7 +43,8 @@ define([
     CheckWithLean.prototype = Object.create(PluginBase.prototype);
     CheckWithLean.prototype.constructor = CheckWithLean;
 
-    function typeNamesOf(core, node) {
+    // The concept keys (docs/naming.md) of a node's type, its bases and mixins, nearest first.
+    function typeNamesOf(core, node, keys) {
         var names = [];
         var seen = {};
         var queue = [];
@@ -59,7 +60,7 @@ define([
                 continue;
             }
             seen[path] = true;
-            name = core.getAttribute(current, 'name');
+            name = keys[path];
             if (name) {
                 names.push(name);
             }
@@ -76,8 +77,8 @@ define([
         return names;
     }
 
-    function describeNode(core, node) {
-        var types = typeNamesOf(core, node);
+    function describeNode(core, node, keys) {
+        var types = typeNamesOf(core, node, keys);
         var attributes = {};
         var pointers = {};
         var sets = {};
@@ -326,10 +327,21 @@ define([
             var rootPath;
             var rootRecord;
 
+            var keys = {};
+
             if (err) {
                 callback(err, self.result);
                 return;
             }
+            try {
+                language = metaLanguage.buildLanguage(self.core, self.rootNode);
+            } catch (languageErr) {
+                callback(languageErr, self.result);
+                return;
+            }
+            Object.keys(language.concepts).forEach(function (metaPath) {
+                keys[metaPath] = language.concepts[metaPath].key;
+            });
             subtree.forEach(function (node) {
                 if (self.core.isMetaNode(node)) {
                     metaIds[self.core.getPath(node)] = true;
@@ -340,7 +352,7 @@ define([
                 if (metaIds[self.core.getPath(node)]) {
                     return;
                 }
-                record = describeNode(self.core, node);
+                record = describeNode(self.core, node, keys);
                 record.children = record.children.filter(function (id) {
                     return !metaIds[id];
                 });
@@ -368,7 +380,6 @@ define([
             }
 
             try {
-                language = metaLanguage.buildLanguage(self.core, self.rootNode);
                 dsl = leanFix.generateDomainDSL({
                     name: projectName(self),
                     rootType: modelType,

@@ -5,11 +5,11 @@
 
 (function (root, factory) {
     if (typeof module === 'object' && module && module.exports) {
-        module.exports = factory(require('./constraintCheck'));
+        module.exports = factory(require('./constraintCheck'), require('./leanFix'));
     } else if (typeof define === 'function' && define.amd) {
-        define(['webgme-lean/constraintCheck'], factory);
+        define(['webgme-lean/constraintCheck', 'webgme-lean/leanFix'], factory);
     }
-}(this, function (constraintCheck) {
+}(this, function (constraintCheck, leanFix) {
     'use strict';
 
     var UNSUPPORTED = {
@@ -25,16 +25,21 @@
         any: true
     };
 
+    // Names follow docs/naming.md: the same functions generate the types this file refers to.
     function leanIdent(name) {
-        var cleaned = String(name || '').replace(/[^A-Za-z0-9_]/g, '_');
-        if (!cleaned || /^[0-9]/.test(cleaned)) {
-            return 'n_' + (cleaned || 'x');
-        }
-        return cleaned;
+        return leanFix.leanAtom(String(name));
     }
 
-    function ctorIdent(name) {
-        return leanIdent('c' + name);
+    function ctorIdent(conceptKey) {
+        return leanFix.ctorIdent(conceptKey);
+    }
+
+    // A name read back from Lean text: the characters inside «», or the identifier itself.
+    var LEAN_NAME = '(?:[A-Za-z0-9_\']+|«[^»\\n]*»)';
+
+    function unquote(name) {
+        var text = String(name || '');
+        return text.charAt(0) === '«' && text.charAt(text.length - 1) === '»' ? text.slice(1, -1) : text;
     }
 
     function leanString(value) {
@@ -72,11 +77,18 @@
         return typeChain(types, child).indexOf(parent) !== -1;
     }
 
+    // Members from the root of the base chain down. A member a subtype redefines keeps the
+    // ancestor's definition, as the generated structure does (one field per name).
     function inherited(types, name, key) {
         var items = [];
+        var seen = {};
         typeChain(types, name).slice().reverse().forEach(function (typeName) {
             var type = types[typeName];
             (type && type[key] || []).forEach(function (item) {
+                if (seen[item.name]) {
+                    return;
+                }
+                seen[item.name] = true;
                 items.push(item);
             });
         });
@@ -529,11 +541,14 @@
     function metaTheorems(domainSource, nodes, rootId) {
         var lines = [];
         var rules = [];
-        var re = /^def (_[A-Za-z0-9_«»]+) \([A-Za-z0-9_]+ : ([A-Za-z0-9_«»]+)\)(.*)$/gm;
+        var re = new RegExp('^def (' + LEAN_NAME + ') \\([A-Za-z0-9_]+ : (' + LEAN_NAME + ')\\)(.*)$', 'gm');
         var match;
         while ((match = re.exec(domainSource))) {
+            if (unquote(match[1]).charAt(0) !== '_') {
+                continue;
+            }
             rules.push({
-                name: match[1],
+                name: unquote(match[1]),
                 typeName: match[2],
                 needsResolve: match[3].indexOf('resolve') !== -1
             });
@@ -547,9 +562,9 @@
                 if (rule.typeName !== typeName) {
                     return;
                 }
-                theorem = rule.name + (term === 'checkedModel' ? '_holds' : '_' + term + '_holds');
+                theorem = leanIdent(rule.name + (term === 'checkedModel' ? '_holds' : '_' + term + '_holds'));
                 args = rule.needsResolve ? term + ' resolve' : term;
-                lines.push('theorem ' + theorem + ' : ' + rule.name + ' ' + args + ' = true := rfl');
+                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := rfl');
             });
         });
         return lines;
@@ -567,7 +582,7 @@
         var chunks = [];
         effectiveContainments(types, scopeType).forEach(function (rule) {
             var target = leanIdent(rule.childType);
-            var reader = 'as' + target;
+            var reader = leanFix.derivedIdent('as', rule.childType);
             var clauses = [];
             nodes.forEach(function (node) {
                 var value;
@@ -635,7 +650,7 @@
                 var expr = translateExpr(constraint.body, env, types, scopeType);
                 body.push('def ' + leanIdent(constraint.name) + ' (checked : ' + leanIdent(scopeType) + ') : Bool :=');
                 body.push('  ' + expr);
-                body.push('theorem ' + leanIdent(constraint.name) + '_holds : ' +
+                body.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
                     leanIdent(constraint.name) + ' checkedModel = true := rfl');
                 body.push('');
             });
@@ -654,6 +669,10 @@
         };
     }
 
+    /**
+     * The META as generateDomainDSL expects it. Concepts, bases, mixins and targets are named
+     * by their key (docs/naming.md), so concepts that share a name stay apart.
+     */
     function metamodelNodes(language) {
         var concepts = language && language.concepts || {};
         var nodes = [];
@@ -664,11 +683,11 @@
                 return;
             }
             nodes.push({
-                name: concept.name,
+                name: concept.key,
                 isAbstract: concept.isAbstract === true,
-                baseType: base ? base.name : null,
+                baseType: base ? base.key : null,
                 mixins: (concept.mixins || []).map(function (mixin) {
-                    return mixin.name;
+                    return mixin.key;
                 }).filter(Boolean),
                 childMin: concept.children ? concept.children.min : null,
                 childMax: concept.children ? concept.children.max : null,
@@ -683,7 +702,7 @@
                     var pointer = concept.pointers[name];
                     return {
                         name: name,
-                        targetTypes: (pointer.targets || []).map(function (target) { return target.name; }).filter(Boolean),
+                        targetTypes: (pointer.targets || []).map(function (target) { return target.key; }).filter(Boolean),
                         min: pointer.min || 0,
                         max: pointer.max === undefined ? 1 : pointer.max
                     };
@@ -694,14 +713,14 @@
                     var set = concept.sets[name];
                     return {
                         name: name,
-                        memberTypes: (set.targets || []).map(function (target) { return target.name; }).filter(Boolean),
+                        memberTypes: (set.targets || []).map(function (target) { return target.key; }).filter(Boolean),
                         min: set.min || 0,
                         max: set.max === undefined ? null : set.max,
                         members: (set.targets || []).filter(function (target) {
-                            return !!target.name;
+                            return !!target.key;
                         }).map(function (target) {
                             return {
-                                memberType: target.name,
+                                memberType: target.key,
                                 min: target.min || 0,
                                 max: target.max === undefined ? null : target.max
                             };
@@ -709,10 +728,10 @@
                     };
                 }),
                 containments: ((concept.children && concept.children.targets) || []).filter(function (target) {
-                    return !!target.name;
+                    return !!target.key;
                 }).map(function (target) {
                     return {
-                        childType: target.name,
+                        childType: target.key,
                         min: target.min || 0,
                         max: target.max === undefined ? null : target.max
                     };
@@ -747,9 +766,10 @@
     function declarations(source) {
         var items = [];
         String(source || '').split(/\r?\n/).forEach(function (line, index) {
-            var match = /^(theorem|def)\s+([A-Za-z0-9_«»]+)/.exec(line);
+            var match = new RegExp('^(theorem|def)\\s+(' + LEAN_NAME + ')').exec(line);
             if (match) {
-                items.push({kind: match[1], name: match[2], line: index + 1});
+                // Names are kept as written in WebGME, without Lean's quotes.
+                items.push({kind: match[1], name: unquote(match[2]), line: index + 1});
             }
         });
         return items;
@@ -775,7 +795,7 @@
     function splitOwner(rest, concepts) {
         var best = '';
         (concepts || []).forEach(function (name) {
-            var ident = leanIdent(name);
+            var ident = name;
             if ((rest === ident || rest.indexOf(ident + '_') === 0) && ident.length > best.length) {
                 best = ident;
             }
@@ -854,7 +874,7 @@
             var term = 'checkedModel';
             var bestLen = 0;
             sections.forEach(function (item) {
-                if (leanIdent(item.name) === stem) {
+                if (item.name === stem) {
                     section = item;
                 }
             });
@@ -926,7 +946,7 @@
             ok: passed,
             failures: failures,
             proved: sections.filter(function (section) {
-                var theorem = leanIdent(section.name) + '_holds';
+                var theorem = section.name + '_holds';
                 var decl = null;
                 decls.forEach(function (item) {
                     if (item.kind === 'theorem' && item.name === theorem) {
@@ -945,7 +965,7 @@
                 return decl.kind === 'theorem' && decl.name.charAt(0) === '_';
             }).length,
             unchecked: sections.filter(function (section) {
-                var theorem = leanIdent(section.name) + '_holds';
+                var theorem = section.name + '_holds';
                 var decl = null;
                 decls.forEach(function (item) {
                     if (item.kind === 'theorem' && item.name === theorem) {

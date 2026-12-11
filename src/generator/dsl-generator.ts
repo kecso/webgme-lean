@@ -8,6 +8,7 @@
  */
 
 import { Metamodel, MetaNode, MetaAttribute, MetaPointer, MetaSet, MetaSetMember } from '../common/types';
+import { assertUserName, ctorIdent, derivedIdent, leanAtom, parentProjection } from './lean-names';
 
 export interface DomainDSL {
   name?: string;
@@ -191,22 +192,12 @@ function generateValidationRules(node: MetaNode): ValidationRule[] {
   return rules;
 }
 
-const LEAN_KEYWORDS = new Set([
-  'end', 'by', 'from', 'if', 'then', 'else', 'true', 'false', 'structure', 'def',
-  'where', 'class', 'instance', 'import', 'namespace', 'inductive', 'theorem',
-  'abbrev', 'axiom', 'fun', 'forall', 'exists', 'let', 'in', 'match', 'with', 'do'
-]);
+// Names follow docs/naming.md; lean-names.ts is the implementation.
+const leanIdent = leanAtom;
 
-function leanIdent(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9_]/g, '_');
-  if (!cleaned || /^[0-9]/.test(cleaned) || LEAN_KEYWORDS.has(cleaned)) {
-    return `«${cleaned || 'x'}»`;
-  }
-  return cleaned;
-}
-
-function ctorIdent(name: string): string {
-  return leanIdent(`c${name}`);
+function memberIdent(owner: string, member: string): string {
+  assertUserName(member, `Member of ${owner}`);
+  return leanAtom(member);
 }
 
 function techType(name: string): string {
@@ -236,7 +227,10 @@ function reaches(start: string, goal: string, adjacent: Map<string, string[]>): 
 }
 
 interface LeanField {
+  /** Lean identifier of the member. */
   name: string;
+  /** The WebGME name, used to build derived names such as rule definitions. */
+  raw: string;
   type: string;
   min?: number;
   max?: number | null;
@@ -286,7 +280,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     if (targets.length === 1) {
       return leanIdent(targets[0]);
     }
-    const refName = techType(`${targets.map(leanIdent).join('')}Ref`);
+    const refName = derivedIdent('_', ...targets, 'Ref');
     refSums.set(refName, targets);
     return refName;
   };
@@ -300,17 +294,20 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     attributes: type.attributes
       .filter(attribute => attribute.name !== 'name')
       .map(attribute => ({
-        name: leanIdent(attribute.name),
+        name: memberIdent(type.name, attribute.name),
+        raw: attribute.name,
         type: attribute.leanType
       })),
     pointers: type.pointers.map(pointer => ({
-      name: leanIdent(pointer.name),
+      name: memberIdent(type.name, pointer.name),
+      raw: pointer.name,
       type: pointer.optional
         ? `Option ${targetTypeOf(type.name, pointer.targetTypes)}`
         : targetTypeOf(type.name, pointer.targetTypes)
     })),
     sets: type.sets.map(set => ({
-      name: leanIdent(set.name),
+      name: memberIdent(type.name, set.name),
+      raw: set.name,
       type: `List ${targetTypeOf(type.name, set.memberTypes)}`,
       min: set.min,
       max: set.max,
@@ -334,6 +331,31 @@ export function generateLeanTypes(dsl: DomainDSL): string {
   const concepts: LeanConcept[] = types
     .filter(type => type.name !== 'FCO')
     .map(type => toConcept(type, type.baseType || 'FCO'));
+
+  // A Lean structure cannot declare a field its parent already has. WebGME lets a subtype
+  // redefine an inherited attribute, pointer or set (for example to narrow its targets); the
+  // field keeps the type of the nearest ancestor that declares it (docs/lean-encoding.md).
+  const conceptByName = new Map<string, LeanConcept>([fco, ...concepts].map(concept => [concept.name, concept]));
+  const ancestorFields = (concept: LeanConcept): Set<string> => {
+    const names = new Set<string>(['name']);
+    const seen = new Set<string>([concept.name]);
+    let current = concept.base ? conceptByName.get(concept.base) : undefined;
+    while (current && !seen.has(current.name)) {
+      seen.add(current.name);
+      for (const field of [...current.attributes, ...current.pointers, ...current.sets]) {
+        names.add(field.raw);
+      }
+      current = current.base ? conceptByName.get(current.base) : undefined;
+    }
+    return names;
+  };
+  for (const concept of concepts) {
+    const inherited = ancestorFields(concept);
+    const own = (field: LeanField) => !inherited.has(field.raw);
+    concept.attributes = concept.attributes.filter(own);
+    concept.pointers = concept.pointers.filter(own);
+    concept.sets = concept.sets.filter(own);
+  }
 
   const lines: string[] = [];
   const namespace = leanIdent(dsl.name || 'Domain');
@@ -413,7 +435,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     lines.push('');
     if (parent) {
       lines.push(`instance : Coe ${owner} ${parent} where`);
-      lines.push(`  coe := ${owner}.to${parent}`);
+      lines.push(`  coe := ${owner}.${parentProjection(concept.base as string)}`);
       lines.push('');
     }
   };
@@ -533,7 +555,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         needsResolve: true
       };
     }
-    if (element.startsWith('_') && element.endsWith('Ref')) {
+    if (refSums.has(element)) {
       return {
         expr: `countWhere m.${set.name} ${element}.typeOf ${want}`,
         needsResolve: false
@@ -549,7 +571,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     const owner = leanIdent(concept.name);
     const fcoView = owner === 'FCO' ? 'm' : 'm.toFCO';
     emitRule(
-      `_${owner}_child_type`,
+      derivedIdent('_', concept.name, '_child_type'),
       owner,
       true,
       `Every child of ${owner} has a type ${owner} may contain.`,
@@ -566,7 +588,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         continue;
       }
       emitRule(
-        `_${owner}_${childName}_child_cardinality`,
+        derivedIdent('_', concept.name, '_', child.childType, '_child_cardinality'),
         owner,
         true,
         `${owner} contains ${span(child.min, child.max)} ${childName}.`,
@@ -577,7 +599,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     const totalBody = comparison('m._containment.length', totals.min, totals.max);
     if (totalBody) {
       emitRule(
-        `_${owner}_child_cardinality`,
+        derivedIdent('_', concept.name, '_child_cardinality'),
         owner,
         false,
         `${owner} contains ${span(totals.min, totals.max)} children.`,
@@ -588,7 +610,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
       const total = comparison(`(m.${set.name}).length`, set.min ?? null, set.max ?? null);
       if (total) {
         emitRule(
-          `_${owner}_${set.name}_member_cardinality`,
+          derivedIdent('_', concept.name, '_', set.raw, '_member_cardinality'),
           owner,
           false,
           `${set.name} of ${owner} has ${span(set.min ?? null, set.max ?? null)} members.`,
@@ -603,7 +625,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         }
         const memberName = leanIdent(member.memberType);
         emitRule(
-          `_${owner}_${set.name}_${memberName}_member_cardinality`,
+          derivedIdent('_', concept.name, '_', set.raw, '_', member.memberType, '_member_cardinality'),
           owner,
           counted.needsResolve,
           `${set.name} of ${owner} has ${span(member.min, member.max)} ${memberName} members.`,
@@ -622,14 +644,16 @@ export function generateLeanTypes(dsl: DomainDSL): string {
 
   const emitMetaRules = () => {
     const allConcepts = [fco, ...concepts];
-    lines.push('def isA (child parent : _Type) : Bool :=');
-    lines.push('  match child, parent with');
+    // One arm per concept: its type, bases and mixins. A two-argument match over every
+    // (concept, ancestor) pair does not compile for metamodels with hundreds of concepts.
+    lines.push('def ancestors : _Type → List _Type');
     for (const concept of allConcepts) {
-      for (const ancestor of typeClosure(concept.name)) {
-        lines.push(`  | .${ctorIdent(concept.name)}, .${ctorIdent(ancestor)} => true`);
-      }
+      const closure = typeClosure(concept.name).map(name => `.${ctorIdent(name)}`);
+      lines.push(`  | .${ctorIdent(concept.name)} => [${closure.join(', ')}]`);
     }
-    lines.push('  | _, _ => false');
+    lines.push('');
+    lines.push('def isA (child parent : _Type) : Bool :=');
+    lines.push('  (ancestors child).contains parent');
     lines.push('');
     lines.push('def allowed (parent child : _Type) : Bool :=');
     lines.push('  match parent with');

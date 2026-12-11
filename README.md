@@ -59,6 +59,10 @@ The vocabulary of the constraint language — type names, attributes, pointers, 
 
 The constraint language is designed to be intuitive for domain experts while being powerful enough for formal verification.
 
+### Names
+
+Concepts are named by their key: the META name, or the fully qualified name (`ALC_EP_Meta.SEAM.Context`) when several concepts share the name. Names that are not plain identifiers are written in `«…»`, the same way Lean writes them: `forall c in «ALC_EP_Meta.SEAM.Context»: c.«Status Summary» != ""`. See [docs/naming.md](docs/naming.md).
+
 ### Quantifiers
 
 ```

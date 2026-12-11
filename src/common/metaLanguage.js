@@ -8,6 +8,35 @@
  * without treating the name as the identity.
  */
 
+// Set by the module loader at the bottom of this file.
+var leanFix;
+
+// A name in the dialect: plain, or any text in «» (docs/naming.md). ID_TYPING also matches a
+// quoted name that is still being typed.
+var ID = '(?:[A-Za-z_]\\w*|«[^»\\n]*»)';
+var ID_TYPING = '(?:[A-Za-z_]\\w*|«[^»\\n]*»?)';
+
+function idRe(source, flags) {
+    return new RegExp(source.replace(/ID_TYPING/g, ID_TYPING).replace(/\bID\b/g, ID), flags);
+}
+
+/** The name a dialect identifier stands for: the text inside «», or the identifier. */
+function unquote(word) {
+    var text = String(word || '');
+    if (text.charAt(0) === '«') {
+        text = text.slice(1);
+        if (text.charAt(text.length - 1) === '»') {
+            text = text.slice(0, -1);
+        }
+    }
+    return text;
+}
+
+/** How a name is written in the dialect and in Lean: plain if it can be, «name» otherwise. */
+function spell(name) {
+    return leanFix.leanAtom(name);
+}
+
 var KEYWORDS = [
     {label: 'forall', detail: 'Universal quantifier', documentation: 'forall <var> in <Type> [where <cond>]: <body>'},
     {label: 'exists', detail: 'Existential quantifier', documentation: 'exists <var> in <Type> [where <cond>]: <body>'},
@@ -150,6 +179,8 @@ function buildLanguage(core, node) {
             path: metaPath,
             guid: core.getGuid(metaNode),
             name: core.getAttribute(metaNode, 'name'),
+            fullyQualifiedName: core.getFullyQualifiedName(metaNode),
+            key: null,
             isAbstract: core.isAbstract(metaNode) === true,
             base: base ? core.getPath(base) : null,
             mixins: core.getMixinPaths(metaNode).map(function (mixinPath) {
@@ -176,6 +207,8 @@ function buildLanguage(core, node) {
         }
     });
 
+    assignKeys(concepts);
+
     return {
         root: {
             path: core.getPath(root),
@@ -183,8 +216,82 @@ function buildLanguage(core, node) {
         },
         concepts: concepts,
         byName: byName,
+        byKey: byKeyOf(concepts),
         byGuid: byGuid
     };
+}
+
+/**
+ * Sets `key` on every concept and on every reference to one (base is a path; mixins and
+ * relation targets carry their own `key`). Keys follow docs/naming.md: the name, or the fully
+ * qualified name when the name is shared, or that plus `#` and a GUID prefix.
+ */
+function assignKeys(concepts) {
+    var keys = leanFix.conceptKeys(Object.keys(concepts).map(function (metaPath) {
+        var concept = concepts[metaPath];
+        return {
+            path: metaPath,
+            name: concept.name,
+            fullyQualifiedName: concept.fullyQualifiedName,
+            guid: concept.guid
+        };
+    }));
+    function keyOf(ref) {
+        ref.key = keys.get(ref.path) || null;
+    }
+    Object.keys(concepts).forEach(function (metaPath) {
+        var concept = concepts[metaPath];
+        concept.key = keys.get(metaPath);
+        concept.mixins.forEach(keyOf);
+        [concept.pointers, concept.sets].forEach(function (relations) {
+            Object.keys(relations).forEach(function (name) {
+                relations[name].targets.forEach(keyOf);
+            });
+        });
+        if (concept.children) {
+            concept.children.targets.forEach(keyOf);
+        }
+    });
+}
+
+/**
+ * A language saved before concepts had keys (or written by hand) gets them here, on a copy.
+ * Without a fully qualified name, the name stands in for it.
+ */
+function withKeys(language) {
+    var concepts = language && language.concepts || {};
+    var missing = Object.keys(concepts).some(function (metaPath) {
+        return !concepts[metaPath].key;
+    });
+    var copy;
+    if (!missing && language.byKey) {
+        return language;
+    }
+    copy = JSON.parse(JSON.stringify(language));
+    Object.keys(copy.concepts).forEach(function (metaPath) {
+        var concept = copy.concepts[metaPath];
+        concept.path = concept.path || metaPath;
+        concept.mixins = concept.mixins || [];
+        concept.pointers = concept.pointers || {};
+        concept.sets = concept.sets || {};
+        concept.attributes = concept.attributes || {};
+    });
+    assignKeys(copy.concepts);
+    copy.byKey = byKeyOf(copy.concepts);
+    copy.byName = {};
+    Object.keys(copy.concepts).forEach(function (metaPath) {
+        var name = copy.concepts[metaPath].name;
+        copy.byName[name] = (copy.byName[name] || []).concat([metaPath]);
+    });
+    return copy;
+}
+
+function byKeyOf(concepts) {
+    var byKey = {};
+    Object.keys(concepts).forEach(function (metaPath) {
+        byKey[concepts[metaPath].key] = metaPath;
+    });
+    return byKey;
 }
 
 function cardText(min, max) {
@@ -197,7 +304,7 @@ function targetText(targets) {
         return 'any';
     }
     return targets.map(function (target) {
-        return (target.name || target.path) + ' [' + cardText(target.min, target.max) + ']';
+        return (target.key || target.name || target.path) + ' [' + cardText(target.min, target.max) + ']';
     }).join(', ');
 }
 
@@ -207,9 +314,9 @@ function memberItems(concept, namespace) {
         Object.keys(concept.attributes).forEach(function (name) {
             var attr = concept.attributes[name];
             items.push({
-                label: name,
+                label: spell(name),
                 kind: 'property',
-                detail: concept.name + ' ' + (attr.type || 'attribute') + (attr.own ? '' : ' (inherited)'),
+                detail: concept.key + ' ' + (attr.type || 'attribute') + (attr.own ? '' : ' (inherited)'),
                 documentation: 'Attribute of ' + concept.name + '. Access with \'.\'.'
             });
         });
@@ -225,9 +332,9 @@ function memberItems(concept, namespace) {
         Object.keys(concept.pointers).forEach(function (name) {
             var pointer = concept.pointers[name];
             items.push({
-                label: name,
+                label: spell(name),
                 kind: 'property',
-                detail: concept.name + ' pointer to ' + targetText(pointer.targets) +
+                detail: concept.key + ' pointer to ' + targetText(pointer.targets) +
                     ' [' + cardText(pointer.min, pointer.max) + ']',
                 documentation: 'Pointer of ' + concept.name + '. Access with \'->\'.'
             });
@@ -236,9 +343,9 @@ function memberItems(concept, namespace) {
         Object.keys(concept.sets).forEach(function (name) {
             var set = concept.sets[name];
             items.push({
-                label: name,
+                label: spell(name),
                 kind: 'property',
-                detail: concept.name + ' set of ' + targetText(set.targets) +
+                detail: concept.key + ' set of ' + targetText(set.targets) +
                     ' [' + cardText(set.min, set.max) + ']',
                 documentation: 'Set of ' + concept.name + '. Access with \'[]\'.'
             });
@@ -261,7 +368,7 @@ function memberDetail(concept, namespace, name) {
     var items = memberItems(concept, namespace);
     var i;
     for (i = 0; i < items.length; i += 1) {
-        if (items[i].label === name) {
+        if (items[i].label === spell(name)) {
             return items[i].detail;
         }
     }
@@ -303,13 +410,16 @@ function syntaxHint(kind) {
 }
 
 function conceptDocumentation(language, concept) {
-    var lines = [concept.name + (concept.isAbstract ? ' (abstract)' : '')];
+    var lines = [spell(concept.key) + (concept.isAbstract ? ' (abstract)' : '')];
+    if (concept.key !== concept.name) {
+        lines.push('META name: ' + concept.name + ' (' + concept.fullyQualifiedName + ', ' + concept.path + ')');
+    }
     if (concept.base && language.concepts[concept.base]) {
-        lines.push('base: ' + language.concepts[concept.base].name);
+        lines.push('base: ' + spell(language.concepts[concept.base].key));
     }
     if (concept.mixins.length > 0) {
         lines.push('mixins: ' + concept.mixins.map(function (mixin) {
-            return mixin.name || mixin.path;
+            return mixin.key ? spell(mixin.key) : (mixin.name || mixin.path);
         }).join(', '));
     }
     var attrNames = Object.keys(concept.attributes);
@@ -368,14 +478,14 @@ function rangeOf(text, index, length) {
 }
 
 function bindingsBefore(text, index) {
-    var re = /(?:forall|exists)\s+([A-Za-z_]\w*)\s+in\s+([A-Za-z_]\w*)/g;
+    var re = idRe('(?:forall|exists)\\s+(ID)\\s+in\\s+(ID)', 'g');
     var bindings = {};
     var match;
     while ((match = re.exec(text))) {
         if (match.index > index) {
             break;
         }
-        bindings[match[1]] = match[2];
+        bindings[unquote(match[1])] = unquote(match[2]);
     }
     return bindings;
 }
@@ -384,9 +494,9 @@ function filterByPrefix(items, prefix) {
     if (!prefix) {
         return items;
     }
-    var lower = prefix.toLowerCase();
+    var lower = unquote(prefix).toLowerCase();
     return items.filter(function (item) {
-        return item.label.toLowerCase().indexOf(lower) === 0;
+        return unquote(item.label).toLowerCase().indexOf(lower) === 0;
     });
 }
 
@@ -395,8 +505,11 @@ function filterByPrefix(items, prefix) {
  * after the project META changes; this instance does not watch the project.
  */
 function createLanguageServer(language) {
-    function conceptsNamed(name) {
-        var paths = language.byName[name] || [];
+    language = withKeys(language);
+    // A key names one concept; a bare name shared by several concepts names all of them.
+    function conceptsNamed(word) {
+        var name = unquote(word);
+        var paths = language.byKey && language.byKey[name] ? [language.byKey[name]] : (language.byName[name] || []);
         return paths.map(function (metaPath) {
             return language.concepts[metaPath];
         });
@@ -406,11 +519,11 @@ function createLanguageServer(language) {
         return Object.keys(language.concepts).map(function (metaPath) {
             var concept = language.concepts[metaPath];
             var detail = concept.isAbstract ? 'abstract concept' : 'concept';
-            if ((language.byName[concept.name] || []).length > 1) {
-                detail += ' ' + concept.path;
+            if (concept.key !== concept.name) {
+                detail += ' ' + concept.name + ' at ' + concept.path;
             }
             return {
-                label: concept.name,
+                label: spell(concept.key),
                 kind: 'type',
                 detail: detail,
                 documentation: conceptDocumentation(language, concept)
@@ -419,7 +532,7 @@ function createLanguageServer(language) {
     }
 
     function itemsFor(text, offset, receiver, namespace, partial) {
-        var typeName = bindingsBefore(text, offset)[receiver] || receiver;
+        var typeName = bindingsBefore(text, offset)[unquote(receiver)] || receiver;
         var items = [];
         conceptsNamed(typeName).forEach(function (concept) {
             items = items.concat(memberItems(concept, namespace));
@@ -430,9 +543,9 @@ function createLanguageServer(language) {
     function getCompletions(text, position) {
         var offset = offsetAt(text, position || {line: 0, character: 0});
         var prefix = text.slice(0, offset);
-        var pointerMatch = prefix.match(/([A-Za-z_]\w*)->([A-Za-z_]\w*)?$/);
-        var setMatch = prefix.match(/([A-Za-z_]\w*)\[([A-Za-z_]\w*)?$/);
-        var memberMatch = prefix.match(/([A-Za-z_]\w*)\.([A-Za-z_]\w*)?$/);
+        var pointerMatch = prefix.match(idRe('(ID)->(ID_TYPING)?$'));
+        var setMatch = prefix.match(idRe('(ID)\\[(ID_TYPING)?$'));
+        var memberMatch = prefix.match(idRe('(ID)\\.(ID_TYPING)?$'));
         var typeMatch;
         var items;
 
@@ -446,12 +559,12 @@ function createLanguageServer(language) {
             return itemsFor(text, offset, memberMatch[1], 'attribute', memberMatch[2]);
         }
 
-        typeMatch = prefix.match(/\b(?:in|for)\s+([A-Za-z_]\w*)$/);
+        typeMatch = prefix.match(idRe('\\b(?:in|for)\\s+(ID_TYPING)$'));
         if (typeMatch) {
             return filterByPrefix(typeItems(), typeMatch[1]);
         }
 
-        var wordMatch = prefix.match(/([A-Za-z_]\w*)$/);
+        var wordMatch = prefix.match(idRe('(ID_TYPING)$'));
         items = KEYWORDS.map(function (keyword) {
             return {label: keyword.label, kind: 'keyword', detail: keyword.detail, documentation: keyword.documentation};
         }).concat(FUNCTIONS.map(function (fn) {
@@ -464,8 +577,9 @@ function createLanguageServer(language) {
         var offset = offsetAt(text, position || {line: 0, character: 0});
         var head = text.slice(0, offset);
         var tail = text.slice(offset);
-        var before = head.match(/[A-Za-z_]\w*$/);
-        var after = tail.match(/^[A-Za-z_]\w*/);
+        var before = head.match(/(?:«[^»\n]*|[A-Za-z_]\w*)$/);
+        var quoted = before && before[0].charAt(0) === '«';
+        var after = tail.match(quoted ? /^[^»\n]*»?/ : /^[A-Za-z_]\w*/);
         var word = (before ? before[0] : '') + (after ? after[0] : '');
         var wordStart = offset - (before ? before[0].length : 0);
         var concepts;
@@ -484,13 +598,13 @@ function createLanguageServer(language) {
             };
         }
 
-        var access = head.slice(0, wordStart).match(/([A-Za-z_]\w*)(->|\.|\[)$/);
+        var access = head.slice(0, wordStart).match(idRe('(ID)(->|\\.|\\[)$'));
         if (access) {
             var namespace = access[2] === '->' ? 'pointer' : (access[2] === '[' ? 'set' : 'attribute');
-            var typeName = bindingsBefore(text, wordStart)[access[1]] || access[1];
+            var typeName = bindingsBefore(text, wordStart)[unquote(access[1])] || access[1];
             var docs = [];
             conceptsNamed(typeName).forEach(function (concept) {
-                var detail = memberDetail(concept, namespace, word);
+                var detail = memberDetail(concept, namespace, unquote(word));
                 if (detail) {
                     docs.push(detail);
                 }
@@ -511,7 +625,10 @@ function createLanguageServer(language) {
             if (conceptsNamed(name).length > 1) {
                 diagnostics.push({
                     range: rangeOf(text, index, name.length),
-                    message: 'Concept name \'' + name + '\' is defined by more than one META node.',
+                    message: 'Concept name \'' + name + '\' is defined by more than one META node. Write one of: ' +
+                        conceptsNamed(name).map(function (concept) {
+                            return spell(concept.key);
+                        }).sort().join(', ') + '.',
                     severity: 'warning'
                 });
             }
@@ -519,14 +636,16 @@ function createLanguageServer(language) {
         }
         diagnostics.push({
             range: rangeOf(text, index, name.length),
-            message: 'Unknown concept \'' + name + '\'. META concepts: ' + Object.keys(language.byName).sort().join(', '),
+            message: 'Unknown concept \'' + name + '\'. META concepts: ' + Object.keys(language.concepts).map(function (metaPath) {
+                return spell(language.concepts[metaPath].key);
+            }).sort().join(', '),
             severity: 'error'
         });
     }
 
     function checkAccess(text, diagnostics, match, namespace) {
-        var receiver = match[1];
-        var memberName = match[2];
+        var receiver = unquote(match[1]);
+        var memberName = unquote(match[2]);
         var typeName = bindingsBefore(text, match.index)[receiver];
         var concepts;
         var present = false;
@@ -553,7 +672,7 @@ function createLanguageServer(language) {
             return;
         }
         diagnostics.push({
-            range: rangeOf(text, match.index + match[0].lastIndexOf(memberName), memberName.length),
+            range: rangeOf(text, match.index + match[0].lastIndexOf(match[2]), match[2].length),
             message: accessMessage(typeName, memberName, namespace, elsewhere),
             severity: 'error'
         });
@@ -569,11 +688,11 @@ function createLanguageServer(language) {
 
     function validate(text) {
         var diagnostics = [];
-        var setRe = /constraintset\s+\w+\s+for\s+([A-Za-z_]\w*)/g;
-        var quantRe = /(?:forall|exists)\s+[A-Za-z_]\w*\s+in\s+([A-Za-z_]\w*)/g;
-        var attributeRe = /\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)/g;
-        var pointerRe = /\b([A-Za-z_]\w*)->([A-Za-z_]\w*)/g;
-        var setAccessRe = /\b([A-Za-z_]\w*)\[([A-Za-z_]\w*)\]/g;
+        var setRe = idRe('constraintset\\s+\\w+\\s+for\\s+(ID)', 'g');
+        var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+(ID)', 'g');
+        var attributeRe = idRe('(?:\\b|(?=«))(ID)\\.(ID)', 'g');
+        var pointerRe = idRe('(?:\\b|(?=«))(ID)->(ID)', 'g');
+        var setAccessRe = idRe('(?:\\b|(?=«))(ID)\\[(ID)\\]', 'g');
         var match;
 
         while ((match = setRe.exec(text))) {
@@ -604,13 +723,17 @@ function createLanguageServer(language) {
 
 var api = {
     buildLanguage: buildLanguage,
+    assignKeys: assignKeys,
+    withKeys: withKeys,
     createLanguageServer: createLanguageServer
 };
 
 if (typeof module === 'object' && module && module.exports) {
+    leanFix = require('./leanFix');
     module.exports = api;
 } else if (typeof define === 'function' && define.amd) {
-    define([], function () {
+    define(['webgme-lean/leanFix'], function (loaded) {
+        leanFix = loaded;
         return api;
     });
 }
