@@ -370,7 +370,7 @@ describe('DSL Generator', () => {
       });
       const leanCode = generateLeanTypes(dsl);
 
-      expect(leanCode).toContain('| .cBox, .cColored => true');
+      expect(leanCode).toMatch(/\| \.cBox => \[[^\]]*\.cColored[^\]]*\]/);
       expect(leanCode).toContain('structure Box extends FCO deriving Repr');
       expect(leanCode).not.toContain('structure Box extends Colored');
       expect(leanCode).toContain('def _Box_Swatch_child_cardinality');

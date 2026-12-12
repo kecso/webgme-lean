@@ -11,7 +11,8 @@ package «webgme-lean» where
 lean_lib WebGMELean where
   globs := #[.submodules `WebGMELean]
 
-/-- Domain types and constraint defs written by CheckWithLean. Model checks import
-`Generated.Domain` so Lake can reuse its `.olean` when only the instance changes. -/
+/-- Modules written by CheckWithLean: `Domain` (types, META rules), `Constraints` (constraint defs,
+imports Domain) and `Check` (the model, imports Constraints). Lake reuses the `.olean` of each
+module whose text has not changed. -/
 lean_lib Generated where
   globs := #[.submodules `Generated]

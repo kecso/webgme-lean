@@ -38,12 +38,11 @@ define([
         return 'string';
     }
 
-    function targetNames(client, meta) {
+    function targetNames(keys, meta) {
         var names = [];
         var items = meta && meta.items || [];
         items.forEach(function (item) {
-            var target = item && item.id ? client.getNode(item.id) : null;
-            var name = target && target.getAttribute('name');
+            var name = item && item.id ? keys[item.id] : null;
             if (name) {
                 names.push(name);
             }
@@ -60,7 +59,8 @@ define([
         });
     }
 
-    function conceptFromNode(client, path, node, metaPaths) {
+    // Concepts and every reference to one are named by key (docs/naming.md), as on the server.
+    function conceptFromNode(client, path, node, metaPaths, keys) {
         var baseId = node.getBaseId();
         var baseName = null;
         var attributes = [];
@@ -73,7 +73,7 @@ define([
         var mixins = [];
 
         if (baseId && metaPaths[baseId]) {
-            baseName = metaPaths[baseId].getAttribute('name') || null;
+            baseName = keys[baseId] || null;
         }
 
         (node.getOwnValidAttributeNames() || []).forEach(function (name) {
@@ -92,7 +92,7 @@ define([
             pointerNames[name] = true;
             pointers.push({
                 name: name,
-                targetTypes: targetNames(client, meta),
+                targetTypes: targetNames(keys, meta),
                 min: finiteMin(meta.min),
                 max: finiteMax(meta.max === undefined ? 1 : meta.max)
             });
@@ -106,12 +106,11 @@ define([
             meta = client.getPointerMeta(path, name) || {};
             sets.push({
                 name: name,
-                memberTypes: targetNames(client, meta),
+                memberTypes: targetNames(keys, meta),
                 min: finiteMin(meta.min),
                 max: finiteMax(meta.max),
                 members: (meta.items || []).map(function (item) {
-                    var target = item && item.id ? client.getNode(item.id) : null;
-                    var memberType = target && target.getAttribute('name');
+                    var memberType = item && item.id ? keys[item.id] : null;
                     if (!memberType) {
                         return null;
                     }
@@ -130,16 +129,14 @@ define([
             childItems[item.id] = item;
         });
         (node.getMixinPaths() || []).forEach(function (mixinPath) {
-            var mixin = client.getNode(mixinPath);
-            var mixinName = mixin && mixin.getAttribute('name');
+            var mixinName = keys[mixinPath];
             if (mixinName) {
                 mixins.push(mixinName);
             }
         });
 
         ownChildPaths(client, path).forEach(function (childPath) {
-            var child = client.getNode(childPath);
-            var childName = child && child.getAttribute('name');
+            var childName = keys[childPath];
             var item = childItems[childPath] || {};
             if (!childName) {
                 return;
@@ -152,7 +149,7 @@ define([
         });
 
         return {
-            name: node.getAttribute('name'),
+            name: keys[path],
             isAbstract: node.isAbstract() === true,
             baseType: baseName,
             mixins: mixins,
@@ -165,11 +162,10 @@ define([
         };
     }
 
-    function mainTypeOf(client, nodes) {
+    function mainTypeOf(client, nodes, keys) {
         var root = client.getNode('');
         var metaId = root && root.getMetaTypeId && root.getMetaTypeId();
-        var meta = metaId ? client.getNode(metaId) : null;
-        var metaName = meta && meta.getAttribute('name');
+        var metaName = metaId ? keys[metaId] : null;
         var contained = {};
         var owners;
 
@@ -196,9 +192,30 @@ define([
         return name || 'Domain';
     }
 
+    /** Path → key of every META node (docs/naming.md), the same keys the server uses. */
+    function conceptKeys(client) {
+        var metaNodes = client.getAllMetaNodes(true) || {};
+        var keys = {};
+        leanFix.conceptKeys(Object.keys(metaNodes).filter(function (path) {
+            return metaNodes[path];
+        }).map(function (path) {
+            var node = metaNodes[path];
+            return {
+                path: path,
+                name: node.getAttribute('name'),
+                fullyQualifiedName: node.getFullyQualifiedName(),
+                guid: node.getGuid()
+            };
+        })).forEach(function (key, path) {
+            keys[path] = key;
+        });
+        return keys;
+    }
+
     function collectConcepts(client) {
         var metaNodes = client.getAllMetaNodes(true) || {};
         var nodes = [];
+        var keys = conceptKeys(client);
 
         Object.keys(metaNodes).forEach(function (path) {
             var node = metaNodes[path];
@@ -210,12 +227,12 @@ define([
             if (!name || name === 'META') {
                 return;
             }
-            nodes.push(conceptFromNode(client, path, node, metaNodes));
+            nodes.push(conceptFromNode(client, path, node, metaNodes, keys));
         });
 
         return {
             name: projectName(client),
-            rootType: nodes.length ? mainTypeOf(client, nodes) : '',
+            rootType: nodes.length ? mainTypeOf(client, nodes, keys) : '',
             types: nodes
         };
     }
@@ -241,6 +258,7 @@ define([
     }
 
     return {
+        conceptKeys: conceptKeys,
         generateFix: generateFix,
         vocabulary: vocabulary
     };

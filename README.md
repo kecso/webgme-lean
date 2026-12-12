@@ -59,6 +59,10 @@ The vocabulary of the constraint language — type names, attributes, pointers, 
 
 The constraint language is designed to be intuitive for domain experts while being powerful enough for formal verification.
 
+### Names
+
+Concepts are named by their key: the META name, or the fully qualified name (`ALC_EP_Meta.SEAM.Context`) when several concepts share the name. Names that are not plain identifiers are written in `«…»`, the same way Lean writes them: `forall c in «ALC_EP_Meta.SEAM.Context»: c.«Status Summary» != ""`. See [docs/naming.md](docs/naming.md).
+
 ### Quantifiers
 
 ```
@@ -523,7 +527,7 @@ The Constraint Manager toolbar holds the scope, the editor actions, and validati
 
 **Validate** checks that the constraint text parses and that every concept, attribute, pointer, and set it names exists in the META.
 
-**Check with Lean** runs the `CheckWithLean` plugin. For ROOT it checks the project root. For any other scope it asks for a direct instance of that concept, shown as `name (/folder/instance)`. The plugin writes `lean/Generated/Domain.lean` (types and constraint defs) and `lean/Generated/Check.lean` (the instance and theorems), builds the domain module only when it changed, then runs `lake env lean` on the check module so Lake can reuse `Domain.olean`. Lean accepts the model when the check elaborates and each constraint theorem holds. See [Incremental checking](docs/incremental-checking.md). Both plugins are loaded when the WebGME server starts.
+**Check with Lean** runs the `CheckWithLean` plugin. For ROOT it checks the project root. For any other scope it asks for a direct instance of that concept, shown as `name (/folder/instance)`. The plugin writes `lean/Generated/Domain.lean` (types and META rules), `lean/Generated/Constraints.lean` (constraint defs) and `lean/Generated/Check.lean` (the instance and theorems). It rebuilds a module only when its text changed, then runs `lake env lean` on the check module. Editing constraints reuses `Domain.olean`; editing the model reuses both. Lean accepts the model when the check elaborates and each constraint theorem holds. See [Incremental checking](docs/incremental-checking.md). Both plugins are loaded when the WebGME server starts.
 
 Point the endpoint at vLLM, llama.cpp, or Ollama in `config/config.default.js`:
 
