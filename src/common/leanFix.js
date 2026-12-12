@@ -396,10 +396,13 @@ var WebGMELeanFix = (() => {
         raw: attribute.name,
         type: attribute.leanType
       })),
+      // Every pointer is an Option: WebGME does not enforce a required pointer, and a target outside
+      // the checked model has no value to embed. "Required" is a META rule over `_pointers`.
       pointers: type.pointers.map((pointer) => ({
         name: memberIdent(type.name, pointer.name),
         raw: pointer.name,
-        type: pointer.optional ? `Option ${targetTypeOf(type.name, pointer.targetTypes)}` : targetTypeOf(type.name, pointer.targetTypes)
+        type: `Option ${targetTypeOf(type.name, pointer.targetTypes)}`,
+        required: !pointer.optional
       })),
       sets: type.sets.map((set) => ({
         name: memberIdent(type.name, set.name),
@@ -491,6 +494,7 @@ var WebGMELeanFix = (() => {
         fields.push("  name : String");
         fields.push(`  _containment : List ${techType("NodeId")}`);
         fields.push(`  _parent : Option ${techType("NodeId")}`);
+        fields.push(`  _pointers : List (String \xD7 ${techType("NodeId")})`);
       }
       for (const attribute of concept.attributes) {
         fields.push(`  ${attribute.name} : ${attribute.type}`);
@@ -571,6 +575,20 @@ var WebGMELeanFix = (() => {
     const typeClosure = (name) => {
       const start = byName.get(name);
       return start ? related(start, true).map((concept) => concept.name) : [name];
+    };
+    const effectivePointers = (concept) => {
+      const seen = /* @__PURE__ */ new Set();
+      const pointers = [];
+      for (const current of related(concept, false)) {
+        for (const pointer of current.pointers) {
+          if (seen.has(pointer.name)) {
+            continue;
+          }
+          seen.add(pointer.name);
+          pointers.push(pointer);
+        }
+      }
+      return pointers;
     };
     const effectiveSets = (concept) => {
       const seen = /* @__PURE__ */ new Set();
@@ -682,6 +700,18 @@ var WebGMELeanFix = (() => {
           false,
           `${owner} contains ${span(totals.min, totals.max)} children.`,
           totalBody
+        );
+      }
+      for (const pointer of effectivePointers(concept)) {
+        if (!pointer.required) {
+          continue;
+        }
+        emitRule(
+          derivedIdent("_", concept.name, "_", pointer.raw, "_required"),
+          owner,
+          false,
+          `${pointer.name} of ${owner} is set (the META requires it).`,
+          `m._pointers.any fun p => p.1 == ${JSON.stringify(pointer.raw)}`
         );
       }
       for (const set of effectiveSets(concept)) {

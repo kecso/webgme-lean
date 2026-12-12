@@ -235,6 +235,8 @@ interface LeanField {
   min?: number;
   max?: number | null;
   members?: MetaSetMember[];
+  /** A pointer the META requires (min 1). Checked as a META rule, not by the field's type. */
+  required?: boolean;
 }
 
 interface LeanConcept {
@@ -256,6 +258,8 @@ interface LeanConcept {
  * The encoding rules live in docs/lean-encoding.md.
  * Containment is one `_containment : List _NodeId` on FCO. Every concept inherits that
  * list through `extends`. `_parent` is the id of the instance's parent, or `none`.
+ * `_pointers` lists every pointer the instance has set, by name and target id. Pointer fields
+ * are `Option`s that hold the target when it is inside the checked model.
  * `isA` is the base chain plus mixins. A meta rule is a def named for the concept and
  * the rule, such as `_Compound_Port_child_cardinality`. The model section proves each
  * one. `resolve` is defined there.
@@ -298,12 +302,13 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         raw: attribute.name,
         type: attribute.leanType
       })),
+    // Every pointer is an Option: WebGME does not enforce a required pointer, and a target outside
+    // the checked model has no value to embed. "Required" is a META rule over `_pointers`.
     pointers: type.pointers.map(pointer => ({
       name: memberIdent(type.name, pointer.name),
       raw: pointer.name,
-      type: pointer.optional
-        ? `Option ${targetTypeOf(type.name, pointer.targetTypes)}`
-        : targetTypeOf(type.name, pointer.targetTypes)
+      type: `Option ${targetTypeOf(type.name, pointer.targetTypes)}`,
+      required: !pointer.optional
     })),
     sets: type.sets.map(set => ({
       name: memberIdent(type.name, set.name),
@@ -408,6 +413,7 @@ export function generateLeanTypes(dsl: DomainDSL): string {
       fields.push('  name : String');
       fields.push(`  _containment : List ${techType('NodeId')}`);
       fields.push(`  _parent : Option ${techType('NodeId')}`);
+      fields.push(`  _pointers : List (String × ${techType('NodeId')})`);
     }
     for (const attribute of concept.attributes) {
       fields.push(`  ${attribute.name} : ${attribute.type}`);
@@ -489,6 +495,20 @@ export function generateLeanTypes(dsl: DomainDSL): string {
   const typeClosure = (name: string): string[] => {
     const start = byName.get(name);
     return start ? related(start, true).map(concept => concept.name) : [name];
+  };
+  const effectivePointers = (concept: LeanConcept): LeanField[] => {
+    const seen = new Set<string>();
+    const pointers: LeanField[] = [];
+    for (const current of related(concept, false)) {
+      for (const pointer of current.pointers) {
+        if (seen.has(pointer.name)) {
+          continue;
+        }
+        seen.add(pointer.name);
+        pointers.push(pointer);
+      }
+    }
+    return pointers;
   };
   const effectiveSets = (concept: LeanConcept): LeanField[] => {
     const seen = new Set<string>();
@@ -604,6 +624,18 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         false,
         `${owner} contains ${span(totals.min, totals.max)} children.`,
         totalBody
+      );
+    }
+    for (const pointer of effectivePointers(concept)) {
+      if (!pointer.required) {
+        continue;
+      }
+      emitRule(
+        derivedIdent('_', concept.name, '_', pointer.raw, '_required'),
+        owner,
+        false,
+        `${pointer.name} of ${owner} is set (the META requires it).`,
+        `m._pointers.any fun p => p.1 == ${JSON.stringify(pointer.raw)}`
       );
     }
     for (const set of effectiveSets(concept)) {

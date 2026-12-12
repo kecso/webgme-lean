@@ -59,6 +59,14 @@ describe('constraintCheck', function () {
         assert.deepStrictEqual(report.messages, []);
     });
 
+    it('reads descendants(T) as a quantifier domain', function () {
+        var parsed = check.parseText('constraint A [error]\nforall h in descendants(Hazard): true\n' +
+            'constraint B [error]\nforall h in Hazard: true');
+        assert.strictEqual(parsed.constraints[0].body.domain, 'Hazard');
+        assert.strictEqual(parsed.constraints[0].body.within, 'descendants');
+        assert.strictEqual(parsed.constraints[1].body.within, 'children');
+    });
+
     it('reports a constraint that does not parse', function () {
         var report = check.checkText('constraint Broken [error]\nforall');
         assert.strictEqual(report.ok, false);

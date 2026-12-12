@@ -63,9 +63,11 @@ Lean 4 is both a **theorem prover** and a **programming language**. Those are di
 | Real program | `def main : IO Unit := …` then `lean --run` or a Lake executable | Runtime executes `IO` (stdin, files, network). Can take user input. |
 
 In this project, constraint “checking” is almost entirely the first mode. The model is
-*generated into the source* as `def`s; `theorem C_holds : C checkedModel = true := rfl`
-asks the kernel to **reduce** that `Bool` during checking. That reduction *is* the
-computation — there is no second phase that loads a model and calls `main`.
+*generated into the source* as `def`s; a constraint is a proposition `C : Scope → Prop`, and
+`theorem C_holds : C checkedModel := by decide` asks Lean to **decide** it during checking (see
+[lean-encoding.md](lean-encoding.md#constraints)). That evaluation *is* the computation — there is
+no second phase that loads a model and calls `main`. META rules are still `Bool` definitions
+checked with `… = true := rfl`.
 
 So today there is little “execution” in the ordinary sense: the executable story
 would be a Lean program that reads a model (JSON, etc.) at runtime and `#eval`s or

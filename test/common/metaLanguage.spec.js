@@ -109,6 +109,19 @@ describe('constraint language server', function () {
         assert.ok(labels.indexOf('Transition') === -1);
     });
 
+    it('completes concept names inside descendants(...) and members of its variable', function () {
+        var text = 'forall s in descendants(St';
+        var member = 'forall s in descendants(State): s.is';
+        var labels = server.getCompletions(text, {line: 0, character: text.length})
+            .map(function (item) { return item.label; });
+        var members = server.getCompletions(member, {line: 0, character: member.length})
+            .map(function (item) { return item.label; });
+
+        assert.ok(labels.indexOf('State') !== -1);
+        assert.ok(labels.indexOf('Transition') === -1);
+        assert.ok(members.indexOf('isInitial') !== -1);
+    });
+
     it('completes members of the quantified concept', function () {
         var text = 'forall s in State: s.is';
         var items = server.getCompletions(text, {line: 0, character: text.length});
@@ -116,6 +129,18 @@ describe('constraint language server', function () {
 
         assert.ok(labels.indexOf('isInitial') !== -1);
         assert.ok(labels.indexOf('source') === -1);
+    });
+
+    it('reads the concept inside descendants(...) and checks its members', function () {
+        var ok = server.validate('forall s in descendants(State): s.kind == "a" and count(descendants(Transition)) > 0');
+        var badMember = server.validate('forall s in descendants(State): s.missing == null');
+        var badType = server.validate('count(descendants(NotAType)) == 0');
+        var badDomain = server.validate('forall s in descendants(NotAType): true');
+        assert.deepStrictEqual(ok, []);
+        assert.match(badMember[0].message, /'missing' is not an attribute of State/);
+        assert.match(badType[0].message, /Unknown concept 'NotAType'/);
+        assert.strictEqual(badDomain.length, 1);
+        assert.match(badDomain[0].message, /Unknown concept 'NotAType'/);
     });
 
     it('accepts inherited and mixin attributes and rejects unknown members', function () {
