@@ -15,7 +15,7 @@ WebGME ── COMMIT webhook ──▶ evidence service ── looks up the inpu
 1. WebGME posts the commit's hash to `/webhook`. Only the hash is used; everything that is recorded is
    read back from WebGME.
 2. CheckWithLean runs with `generateOnly` and returns the **input hash**: SHA-256 over the three
-   generated Lean modules and the Lean version.
+   generated Lean modules, the library files they rest on and the Lean version.
 3. If a result for that hash is stored, the commit points to it. Otherwise CheckWithLean runs Lean,
    and the new result is stored.
 
