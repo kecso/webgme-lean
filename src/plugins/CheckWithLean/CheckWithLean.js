@@ -242,10 +242,10 @@ define([
         function checkModel(build) {
             var prefix = build ? 'lake build Generated.Constraints && ' : '';
             return runCommand(['lake', 'env', 'lean', checkPath], leanDir).then(function (lean) {
-                return result(lean.code,
+                return Object.assign(result(lean.code,
                     ((build && build.stdout) || '') + (lean.stdout || ''),
                     ((build && build.stderr) || '') + (lean.stderr || ''),
-                    prefix + 'lake env lean ' + checkPath);
+                    prefix + 'lake env lean ' + checkPath), {modelChecked: true});
             });
         }
 
@@ -260,6 +260,70 @@ define([
             fs.writeFileSync(hashPath, JSON.stringify(hashes) + '\n');
             return checkModel(build);
         });
+    }
+
+    /**
+     * Run one check at a time in a Lean project. The generated modules are shared files, so without
+     * this a second check could replace them while Lean reads them, and a result would be recorded
+     * for the wrong model.
+     */
+    function withLock(leanDir, task) {
+        var lockPath = path.join(leanDir, 'Generated', '.lock');
+        var deadline = Date.now() + 10 * 60 * 1000;
+
+        function ownerIsGone() {
+            try {
+                process.kill(Number(fs.readFileSync(lockPath, 'utf8')), 0);
+                return false;
+            } catch (err) {
+                return err.code === 'ESRCH';
+            }
+        }
+
+        function acquire() {
+            fs.mkdirSync(path.dirname(lockPath), {recursive: true});
+            try {
+                fs.writeFileSync(lockPath, String(process.pid), {flag: 'wx'});
+                return Promise.resolve();
+            } catch (err) {
+                if (err.code !== 'EEXIST') {
+                    return Promise.reject(err);
+                }
+            }
+            if (ownerIsGone()) {
+                fs.rmSync(lockPath, {force: true});
+                return acquire();
+            }
+            if (Date.now() > deadline) {
+                return Promise.reject(new Error('Another Lean check is still running (' + lockPath + ').'));
+            }
+            return new Promise(function (resolve) {
+                setTimeout(resolve, 200);
+            }).then(acquire);
+        }
+
+        return acquire().then(function () {
+            return Promise.resolve().then(task).finally(function () {
+                fs.rmSync(lockPath, {force: true});
+            });
+        });
+    }
+
+    /**
+     * What a result depends on: the three generated modules and the Lean version. The same key
+     * means the same proof, whatever commit it was generated from.
+     */
+    function inputKey(program, leanDir) {
+        var inputs = {
+            domain: sha256(program.domainModule),
+            constraints: sha256(program.constraintsModule),
+            model: sha256(program.modelModule),
+            toolchain: fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8').trim()
+        };
+        return {
+            hash: sha256([inputs.domain, inputs.constraints, inputs.model, inputs.toolchain].join('\n')),
+            inputs: inputs
+        };
     }
 
     function reuseNote(lean) {
@@ -424,7 +488,51 @@ define([
         });
     }
 
+    /**
+     * Move to the commit named in the configuration. WebGME's REST call for running a plugin takes
+     * a commitHash but runs on the head of the branch (webgme-engine 2.32, managerbase.js
+     * loadContext reads context.commitHash where the REST route sets context.commit).
+     */
+    CheckWithLean.prototype._loadCommit = function (commitHash, callback) {
+        var self = this;
+        var nodePath = self.activeNode ? self.core.getPath(self.activeNode) : '';
+        self.project.loadObject(commitHash, function (err, commit) {
+            if (err) {
+                callback(err);
+                return;
+            }
+            self.core.loadRoot(commit.root, function (rootErr, rootNode) {
+                if (rootErr) {
+                    callback(rootErr);
+                    return;
+                }
+                self.core.loadByPath(rootNode, nodePath, function (nodeErr, node) {
+                    self.commitHash = commitHash;
+                    self.rootNode = rootNode;
+                    self.activeNode = node;
+                    callback(nodeErr);
+                });
+            });
+        });
+    };
+
     CheckWithLean.prototype.main = function (callback) {
+        var self = this;
+        var commitHash = self.getCurrentConfig().commitHash;
+        if (!commitHash || commitHash === self.commitHash) {
+            self._check(callback);
+            return;
+        }
+        self._loadCommit(commitHash, function (err) {
+            if (err) {
+                callback(err, self.result);
+                return;
+            }
+            self._check(callback);
+        });
+    };
+
+    CheckWithLean.prototype._check = function (callback) {
         var self = this;
         var config = self.getCurrentConfig();
         var stored = constraintCheck.readStored(self.core.getRegistry(self.rootNode, 'constraints'));
@@ -537,8 +645,11 @@ define([
                 return files;
             }
 
-            function publish(logText, report) {
+            function publish(logText, report, evidence) {
                 var files = runFiles();
+                if (evidence) {
+                    files['evidence.json'] = JSON.stringify(evidence, null, 2);
+                }
                 files['lean.log'] = logText;
                 saveRunRecord(self, files).then(function () {
                     report();
@@ -557,6 +668,15 @@ define([
                 });
             }
 
+            if (config.generateOnly) {
+                self.createMessage(self.activeNode,
+                    program.ok ? 'Input hash: ' + inputKey(program, leanDir).hash : program.error,
+                    program.ok ? 'info' : 'error');
+                self.result.setSuccess(true);
+                callback(null, self.result);
+                return;
+            }
+
             if (!program.ok) {
                 publish(leanLog({note: program.error}), function () {
                     self.createMessage(self.activeNode, program.error, 'error');
@@ -564,8 +684,45 @@ define([
                 return;
             }
 
-            runIncrementalCheck(program, leanDir).then(function (lean) {
+            var startedAt = new Date();
+
+            function evidenceOf(lean, output) {
+                var key = inputKey(program, leanDir);
+                var results = leanCheck.theoremResults({
+                    source: program.modelModule,
+                    log: output,
+                    text: text,
+                    nodes: described,
+                    rootId: rootPath,
+                    exitCode: lean.code,
+                    // A null code means Lean was stopped by the time limit.
+                    finished: lean.modelChecked && (lean.code === 0 || lean.code === 1)
+                });
+                return {
+                    format: 1,
+                    projectId: self.projectId,
+                    commitHash: self.commitHash,
+                    rootHash: self.core.getHash(self.rootNode),
+                    nodePath: rootPath,
+                    nodeName: rootRecord.name,
+                    scope: modelType,
+                    constraintSet: (/^\s*constraintset\s+(\S+)/m.exec(text) || [])[1] || '',
+                    inputHash: key.hash,
+                    inputs: key.inputs,
+                    status: results.status,
+                    error: results.error,
+                    theorems: results.theorems,
+                    startedAt: startedAt.toISOString(),
+                    seconds: (Date.now() - startedAt.getTime()) / 1000
+                };
+            }
+
+            withLock(leanDir, function () {
+                startedAt = new Date();
+                return runIncrementalCheck(program, leanDir);
+            }).then(function (lean) {
                 var output = (lean.stderr || '') + '\n' + (lean.stdout || '');
+                var evidence = evidenceOf(lean, output);
                 var diagnosis;
                 // Diagnose against the model module: theorem lines and Lean errors live there.
                 diagnosis = leanCheck.diagnoseRun({
@@ -611,7 +768,7 @@ define([
                         stderr: lean.stderr
                     }), function () {
                         reportMessages(summary);
-                    });
+                    }, evidence);
                 });
             }).catch(function (runErr) {
                 callback(runErr, self.result);

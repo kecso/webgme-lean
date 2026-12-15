@@ -621,3 +621,45 @@ function oleanTimes(leanDir) {
         constraints: fs.statSync(path.join(lib, 'Constraints.olean')).mtimeMs
     };
 }
+
+describe('theoremResults', function () {
+    var source = [
+        'def checkedModel : Box := {',
+        '}',
+        'theorem First_holds : First checkedModel := by decide',
+        'theorem Second_holds : Second checkedModel := by decide'
+    ].join('\n');
+    var text = 'constraintset S for Box\nconstraint First [error]\n1 == 1\nconstraint Second [error]\n1 == 2';
+
+    function results(log, exitCode, finished) {
+        return leanCheck.theoremResults({
+            source: source, text: text, log: log, exitCode: exitCode, finished: finished, nodes: [], rootId: '/1'
+        });
+    }
+
+    function statuses(result) {
+        return result.theorems.map(function (theorem) { return theorem.status; });
+    }
+
+    it('reports each theorem, also after a failed one', function () {
+        var result = results('/x/Check.lean:3:40: error: tactic \'decide\' proved it is false', 1, true);
+        assert.strictEqual(result.status, 'failed');
+        assert.deepStrictEqual(statuses(result), ['failed', 'proved']);
+        assert.strictEqual(result.theorems[1].statement, '1 == 2');
+    });
+
+    it('reports nothing as proved when a definition is broken', function () {
+        var result = results('/x/Check.lean:1:5: error: unknown identifier', 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.deepStrictEqual(statuses(result), ['unknown', 'unknown']);
+    });
+
+    it('reports nothing as proved when Lean was stopped, or failed without a reason', function () {
+        assert.deepStrictEqual(statuses(results('', null, false)), ['unknown', 'unknown']);
+        assert.strictEqual(results('', 1, true).status, 'error');
+    });
+
+    it('reports a clean run as passed', function () {
+        assert.strictEqual(results('', 0, true).status, 'passed');
+    });
+});

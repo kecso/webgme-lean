@@ -1624,7 +1624,92 @@
         };
     }
 
+    /**
+     * The result of every theorem in a checked model module, for the evidence record.
+     *
+     * Lean elaborates each theorem on its own, so a theorem without an error was proved. That stops
+     * being true when a definition is broken (later theorems may then rest on it), or when Lean did
+     * not finish; nothing is reported as proved in those cases.
+     *
+     * @param {object} options - source (model module), log, text, nodes, rootId, and finished:
+     *   true when Lean ran on the model module to the end.
+     */
+    function theoremResults(options) {
+        var decls = declarations(options.source);
+        var sections = constraintSections(options.text);
+        var byTerm = {};
+        var concepts = {FCO: true};
+        var errors = {};
+        var broken = options.finished ? '' : 'Lean did not finish checking the model.';
+        var theorems;
+        (options.nodes || []).forEach(function (node) {
+            byTerm[nodeTerm(node, options.rootId)] = node;
+            if (node.metaType) {
+                concepts[node.metaType] = true;
+            }
+        });
+        leanErrors(options.log).forEach(function (error) {
+            var nearest = null;
+            decls.forEach(function (decl) {
+                if (decl.line <= error.line) {
+                    nearest = decl;
+                }
+            });
+            if (!nearest || nearest.kind !== 'theorem') {
+                broken = broken || 'The generated program is broken: ' + error.message;
+                return;
+            }
+            errors[nearest.name] = errors[nearest.name] || error.lines.slice(0, 6).join('\n');
+        });
+        if (options.finished && options.exitCode !== 0 && !broken && !Object.keys(errors).length) {
+            broken = 'Lean failed without naming a theorem.';
+        }
+        theorems = decls.filter(function (decl) {
+            return decl.kind === 'theorem';
+        }).map(function (decl) {
+            var stem = decl.name.replace(/_holds$/, '');
+            var section = sections.filter(function (item) {
+                return item.name === stem;
+            })[0];
+            var result = {
+                name: decl.name,
+                status: broken ? 'unknown' : errors[decl.name] ? 'failed' : 'proved'
+            };
+            var term = '';
+            if (errors[decl.name]) {
+                result.message = errors[decl.name];
+            }
+            if (generatorCheck(stem)) {
+                result.kind = 'generator';
+                return result;
+            }
+            if (section) {
+                result.kind = 'constraint';
+                result.statement = section.lines.join(' ');
+                return result;
+            }
+            result.kind = 'meta';
+            Object.keys(byTerm).forEach(function (candidate) {
+                if (stem.endsWith('_' + candidate) && candidate.length > term.length) {
+                    term = candidate;
+                }
+            });
+            result.node = term ? byTerm[term].id : options.rootId;
+            if (result.status === 'failed') {
+                result.statement = metaDetail(term ? stem.slice(0, -(term.length + 1)) : stem,
+                    (term && byTerm[term].name) || 'The model', Object.keys(concepts));
+            }
+            return result;
+        });
+        return {
+            status: broken ? 'error' : Object.keys(errors).length ? 'failed' : 'passed',
+            error: broken,
+            theorems: theorems
+        };
+    }
+
     return {
+        theoremResults: theoremResults,
         buildProgram: buildProgram,
         metamodelNodes: metamodelNodes,
         diagnoseRun: diagnoseRun
