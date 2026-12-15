@@ -157,7 +157,7 @@ function runLean(source) {
         proc.on('error', function (err) { resolve({code: 127, output: err.message}); });
         proc.on('close', function (code) {
             fs.unlinkSync(filePath);
-            resolve({code: code, output: stderr || stdout});
+            resolve({code: code, output: stderr + stdout});
         });
     });
 }
@@ -274,6 +274,55 @@ describe('leanCheck', function () {
         assert.strictEqual(diagnosis.failures[0].name, 'ExactlyOne');
         assert.match(diagnosis.failures[0].detail, /ExactlyOne does not hold/);
         assert.match(diagnosis.failures[0].detail, /count\(Item\) == 1/);
+    });
+
+    // Runs Lean on two items and reads the result of each constraint.
+    function checkTwo(constraintText) {
+        var program = programFor(2, constraintText);
+        assert.strictEqual(program.ok, true, program.error);
+        return runLean(program.source).then(function (run) {
+            var options = {
+                source: program.source, log: run.output, text: constraintText, nodes: box(2), rootId: '/box',
+                exitCode: run.code, finished: true, ok: run.code === 0
+            };
+            return {
+                diagnosis: leanCheck.diagnoseRun(options),
+                theorems: leanCheck.theoremResults(options).theorems.filter(function (theorem) {
+                    return theorem.kind === 'constraint';
+                })
+            };
+        });
+    }
+
+    it('names the elements that break a constraint', function () {
+        return checkTwo([
+            'constraintset DemoConstraints for Box',
+            'constraint NotItem1 [error]',
+            'forall i in Item: i.name != "item1"',
+            'constraint OnlyWhenItem0 [error]',
+            'forall i in Item where i.name == "item0": i.name == "x"',
+            'constraint Names [error]',
+            'unique(Item, name) and (forall i in Item: i.name != "")'
+        ].join('\n')).then(function (result) {
+            assert.deepStrictEqual(result.theorems.map(function (theorem) {
+                return [theorem.name, theorem.status, theorem.brokenBy];
+            }), [
+                ['NotItem1_holds', 'failed', [{id: '/item1', name: 'item1'}]],
+                ['OnlyWhenItem0_holds', 'failed', [{id: '/item0', name: 'item0'}]],
+                ['Names_holds', 'proved', undefined]
+            ]);
+            assert.match(result.diagnosis.failures[0].detail, /Broken by: item1 \(\/item1\)\.$/);
+            assert.strictEqual(/_offending/.test(result.theorems[0].message), false);
+        });
+    });
+
+    it('names no element when a constraint is about the model as a whole', function () {
+        return checkTwo('constraintset D for Box\nconstraint One [error]\nexists i in Item: i.name == "z"')
+            .then(function (result) {
+                assert.strictEqual(result.theorems[0].status, 'failed');
+                assert.deepStrictEqual(result.theorems[0].brokenBy, []);
+                assert.strictEqual(/Broken by/.test(result.diagnosis.failures[0].detail), false);
+            });
     });
 
     it('names a failed containment rule and lists a proved constraint', function () {

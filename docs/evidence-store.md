@@ -30,6 +30,11 @@ Every commit is checked. Commits wait in a queue and are handled one at a time, 
 
 The run record contains the same data as `evidence.json`, so it can be read without the database.
 
+For a failed constraint the record also lists the elements that break it (`brokenBy`): the elements
+of a `forall` for which the condition is false, or the elements of a `unique` that share a value. Lean
+computes the list with `#eval` from the same collection and condition as the theorem. It is there to
+help the reader and proves nothing; constraints of other shapes, such as `exists`, have an empty list.
+
 A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
 stopped, or whose record is about another commit or input, is shown as an error and is not stored.
 

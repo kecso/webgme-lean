@@ -63,7 +63,11 @@ function drawHistory() {
 function theoremRow(theorem) {
     return el('div', {}, el('div', {class: theorem.status},
         (theorem.status === 'proved' ? '✓ ' : '✗ ') + theorem.name.replace(/_holds$/, '')),
-        theorem.statement ? el('code', {}, theorem.statement) : null);
+        theorem.statement ? el('code', {}, theorem.statement) : null,
+        (theorem.brokenBy || []).length ? el('details', theorem.brokenBy.length <= 5 ? {open: ''} : {},
+            el('summary', {}, 'Broken by ' + theorem.brokenBy.length + ' element(s)'),
+            el('ul', {}, ...theorem.brokenBy.map(node =>
+                el('li', {}, (node.name || 'unnamed') + ' ', el('code', {}, node.id))))) : null);
 }
 
 function metaFailures(theorems) {

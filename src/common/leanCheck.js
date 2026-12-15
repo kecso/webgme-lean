@@ -652,6 +652,45 @@
             leanIdent(attrName) + '))';
     }
 
+    /**
+     * Lean terms that list the ids of the elements for which a constraint does not hold: the
+     * elements of a `forall` whose body is false, and the elements of a `unique` that share their
+     * value. Empty when no element can be named, as for `exists`. These are printed to help the
+     * reader find the element. They prove nothing; the verdict is the theorem's alone.
+     */
+    function offenders(expr, env, types, scopeType) {
+        var domain;
+        var next;
+        var body;
+        var list;
+        var attr;
+        if (expr.k === 'bin' && expr.op === 'and') {
+            return offenders(expr.left, env, types, scopeType)
+                .concat(offenders(expr.right, env, types, scopeType));
+        }
+        if (expr.k === 'quant' && expr.q === 'forall') {
+            domain = quantDomain(expr, types, scopeType, env.model);
+            if (!types[domain.elementType]) {
+                return [];
+            }
+            next = {model: env.model, vars: Object.create(env.vars)};
+            next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            body = translateProp(expr.body, next, types, scopeType);
+            if (expr.condition) {
+                body = '(' + translateProp(expr.condition, next, types, scopeType) + ' → ' + body + ')';
+            }
+            return ['((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => !decide ' +
+                wrapped(body) + ').map fun e => e._id.path'];
+        }
+        if (expr.k === 'call' && expr.name === 'unique') {
+            attr = 'e.' + leanIdent(expr.args[1].name || expr.args[1].v);
+            list = wrapped(translateExpr(expr.args[0], env, types, scopeType));
+            return ['(' + list + '.filter fun e => (' + list + '.filter fun o => ' +
+                attr.replace('e.', 'o.') + ' == ' + attr + ').length > 1).map fun e => e._id.path'];
+        }
+        return [];
+    }
+
     // The term in parentheses, unless one pair already encloses all of it.
     function wrapped(term) {
         var depth = 0;
@@ -981,6 +1020,10 @@
     // (a node number, or an id path for `id`), a `hit` condition and a `value`. The tree splits on
     // `key < k` and confirms a leaf with `hit`, so a wrong split can only miss, never mislabel.
     // The explanation for a generated self-check, or null. `_kids_faithful_64` is one block.
+    // Marks the lines that list the elements breaking a constraint in Lean's output.
+    var OFFENDING = '_offending';
+    var OFFENDING_SHOWN = 10;
+
     function generatorCheck(name) {
         return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful)_\d+$/, '$1')] || null;
     }
@@ -1274,6 +1317,10 @@
                 constraintDefs.push('');
                 theorems.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
                     leanIdent(constraint.name) + ' checkedModel := by decide');
+                offenders(constraint.body, {model: 'checkedModel', vars: {}}, types, scopeType).forEach(function (ids) {
+                    theorems.push('#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' +
+                        leanString(constraint.name) + ' :: (' + ids + ')))');
+                });
                 theorems.push('');
             });
             metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
@@ -1413,6 +1460,34 @@
         return items;
     }
 
+    // The element ids printed for a constraint (see offenders), as nodes.
+    function offendingNodes(logText, constraintName, nodes) {
+        var ids = {};
+        String(logText || '').split(/\r?\n/).forEach(function (line) {
+            var words = line.trim().split(' ');
+            if (words[0] === OFFENDING && words[1] === constraintName) {
+                words.slice(2).forEach(function (id) {
+                    ids[id] = true;
+                });
+            }
+        });
+        return (nodes || []).filter(function (node) {
+            return ids[node.id];
+        }).map(function (node) {
+            return {id: node.id, name: node.name || ''};
+        });
+    }
+
+    function offendingText(found) {
+        if (!found.length) {
+            return '';
+        }
+        return '. Broken by: ' + found.slice(0, OFFENDING_SHOWN).map(function (node) {
+            return (node.name || 'unnamed') + ' (' + node.id + ')';
+        }).join(', ') + (found.length > OFFENDING_SHOWN
+            ? ' and ' + (found.length - OFFENDING_SHOWN) + ' more' : '') + '.';
+    }
+
     function leanErrors(logText) {
         var errors = [];
         var current = null;
@@ -1423,7 +1498,7 @@
                 errors.push(current);
                 return;
             }
-            if (current && line.trim()) {
+            if (current && line.trim() && line.indexOf(OFFENDING + ' ') !== 0) {
                 current.lines.push(line);
             }
         });
@@ -1529,7 +1604,8 @@
                     name: section.name,
                     body: section.lines.join(' '),
                     detail: section.name + ' does not hold.' +
-                        (section.lines.length ? ' ' + section.lines.join(' ') : '')
+                        (section.lines.length ? ' ' + section.lines.join(' ') : '') +
+                        offendingText(offendingNodes(options && options.log, section.name, nodes))
                 };
             }
             Object.keys(byName).forEach(function (candidate) {
@@ -1686,6 +1762,9 @@
             if (section) {
                 result.kind = 'constraint';
                 result.statement = section.lines.join(' ');
+                if (result.status === 'failed') {
+                    result.brokenBy = offendingNodes(options.log, section.name, options.nodes);
+                }
                 return result;
             }
             result.kind = 'meta';
