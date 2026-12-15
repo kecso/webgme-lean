@@ -19,8 +19,7 @@ WebGME ── COMMIT webhook ──▶ evidence service ── looks up the inpu
 3. If a result for that hash is stored, the commit points to it. Otherwise CheckWithLean runs Lean,
    and the new result is stored.
 
-One check runs at a time. A commit that is still waiting when a newer one arrives is marked as
-skipped; the page has a button to check it anyway.
+Every commit is checked. Commits wait in a queue and are handled one at a time, in order.
 
 ## What is stored
 
@@ -53,8 +52,8 @@ A node that has a `validVisualizers` list shows the *Evidence* tab only if `Lean
 - The service has no login and listens on 127.0.0.1 only. Others reach it through WebGME's
   `/evidence`, which uses WebGME's login and does not pass the webhook on.
 - It calls WebGME without a token, so it works only when authentication is off.
-- WebGME sends each webhook once. After a restart the service checks the newest commit and what was
-  unfinished; commits in between show "No evidence".
+- WebGME sends each webhook once. When it starts, the service therefore looks through the last 100
+  commits and queues those without evidence. Older ones can be checked from the API.
 - Results are only as trustworthy as the database: nothing is signed. To recheck one, run Lean on the
   files in its run record.
 - The path from the model to the Lean files is trusted, as for every check here.

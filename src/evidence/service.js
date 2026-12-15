@@ -4,6 +4,8 @@ const path = require('path');
 const express = require('express');
 
 const COMMIT_HASH = /^#[0-9a-f]{40}$/;
+// How many commits the page lists, and how far back missed commits are looked for.
+const HISTORY = 100;
 
 /**
  * The evidence service: WebGME posts each commit to /webhook, the service finds or makes the proof
@@ -25,14 +27,12 @@ function createService(options) {
 
     const checksOf = projectId => checks.filter(check => check.projectId === projectId);
 
-    // `requested` marks a check somebody asked for: it runs even when newer commits are waiting.
-    async function enqueue(projectId, commitHash, check, requested) {
+    async function enqueue(projectId, commitHash, check) {
         const same = job => job.projectId === projectId && job.commitHash === commitHash && job.check === check;
         if (queue.some(same)) {
             return;
         }
-        const job = {projectId, commitHash, check, requested};
-        queue.push(job);
+        queue.push({projectId, commitHash, check});
         await store.setEvidence(projectId, commitHash, check.id, {
             status: 'queued', queuedAt: new Date(), inputHash: null, reused: false, error: ''
         });
@@ -42,11 +42,6 @@ function createService(options) {
     async function runJob(job) {
         const {projectId, commitHash, check} = job;
         const record = fields => store.setEvidence(projectId, commitHash, check.id, fields);
-        const newer = queue.some(other => other.projectId === projectId && other.check === check && !other.requested);
-        if (newer && !job.requested) {
-            await record({status: 'superseded'});
-            return;
-        }
         await record({status: 'checking'});
         try {
             const commit = await webgme.commit(projectId, commitHash);
@@ -75,7 +70,7 @@ function createService(options) {
         }
     }
 
-    // One job at a time: Lean uses the whole machine for a large model anyway.
+    // Every commit is checked, one at a time, in the order the commits arrived.
     function work() {
         if (working || stopped) {
             return;
@@ -99,20 +94,20 @@ function createService(options) {
         for (const row of await store.unfinished()) {
             const check = checks.find(item => item.id === row.checkId && item.projectId === row.projectId);
             if (check) {
-                await enqueue(row.projectId, row.commitHash, check, false);
+                await enqueue(row.projectId, row.commitHash, check);
             }
         }
         for (const projectId of new Set(checks.map(check => check.projectId))) {
             let commits = [];
             try {
-                commits = await webgme.commits(projectId, 1);
+                commits = (await webgme.commits(projectId, HISTORY)).reverse();
             } catch (err) {
                 log('no commits read for ' + projectId + ': ' + err.message);
             }
             for (const commit of commits) {
                 for (const check of checksOf(projectId)) {
                     if (!await store.one(projectId, commit._id, check.id)) {
-                        await enqueue(projectId, commit._id, check, false);
+                        await enqueue(projectId, commit._id, check);
                     }
                 }
             }
@@ -132,7 +127,7 @@ function createService(options) {
             return;
         }
         for (const check of checksOf(projectId)) {
-            await enqueue(projectId, commitHash, check, false);
+            await enqueue(projectId, commitHash, check);
         }
         res.sendStatus(202);
     }));
@@ -158,7 +153,7 @@ function createService(options) {
                 status: row.status, inputHash: row.inputHash, reused: row.reused, error: row.error
             };
         });
-        res.json((await webgme.commits(projectId, 100)).map(commit => ({
+        res.json((await webgme.commits(projectId, HISTORY)).map(commit => ({
             hash: commit._id, root: commit.root, parents: commit.parents, updater: commit.updater,
             time: commit.time, message: commit.message, evidence: byCommit[commit._id] || {}
         })));
@@ -181,7 +176,7 @@ function createService(options) {
             res.status(400).json({error: 'Unknown project, commit or check.'});
             return;
         }
-        await enqueue(projectId, commitHash, check, true);
+        await enqueue(projectId, commitHash, check);
         res.sendStatus(202);
     }));
 

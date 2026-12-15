@@ -38,7 +38,7 @@ function fakeWebgme(inputs, overrides) {
     var runs = [];
     return {
         runs: runs,
-        commits: async function () { return [{_id: Object.keys(inputs).pop()}]; },
+        commits: async function () { return Object.keys(inputs).reverse().map(function (id) { return {_id: id}; }); },
         commit: async function (p, commitHash) { return {root: 'root of ' + commitHash}; },
         inputHash: async function (p, commitHash) { return inputs[commitHash]; },
         check: async function (p, commitHash) {
@@ -109,7 +109,7 @@ describe('evidence service', function () {
         assert.deepStrictEqual(store.proofs, {});
     });
 
-    it('skips a waiting commit when a newer one has arrived, unless it was asked for', async function () {
+    it('checks every commit in order when several arrive during a check', async function () {
         var inputs = {}, store = memoryStore(), webgme, service, release, first;
         [1, 2, 3, 4].forEach(function (n) { inputs[hash(n)] = 'input ' + n; });
         webgme = fakeWebgme(inputs);
@@ -127,12 +127,11 @@ describe('evidence service', function () {
                 await new Promise(setImmediate);
             }
             await post('/webhook', commitEvent(hash(2)));
-            await post('/api/check', {projectId: PROJECT, commitHash: hash(3), checkId: 'c'});
+            await post('/webhook', commitEvent(hash(3)));
             await post('/webhook', commitEvent(hash(4)));
             release();
         });
-        assert.strictEqual(store.row(hash(2)).status, 'superseded');
-        assert.deepStrictEqual(webgme.runs, [hash(1), hash(3), hash(4)]);
+        assert.deepStrictEqual(webgme.runs, [hash(1), hash(2), hash(3), hash(4)]);
     });
 
     it('ignores other events, unknown projects and malformed hashes', async function () {
@@ -147,16 +146,17 @@ describe('evidence service', function () {
         assert.deepStrictEqual(await store.evidence(), []);
     });
 
-    it('picks up unfinished work and the latest commit after a restart', async function () {
+    it('picks up unfinished work and missed commits after a restart', async function () {
         var inputs = {}, store = memoryStore(), webgme, service;
         inputs[hash(1)] = 'one';
         inputs[hash(2)] = 'two';
+        inputs[hash(3)] = 'three';
         webgme = fakeWebgme(inputs);
         await store.setEvidence(PROJECT, hash(1), 'c', {status: 'checking'});
         service = createService({store: store, webgme: webgme, checks: [CHECK]});
         await service.catchUp();
         await service.idle();
-        assert.strictEqual(store.row(hash(2)).status, 'passed');
-        assert.notStrictEqual(store.row(hash(1)).status, 'checking');
+        assert.deepStrictEqual(webgme.runs, [hash(1), hash(2), hash(3)]);
+        assert.strictEqual(store.row(hash(1)).status, 'passed');
     });
 });

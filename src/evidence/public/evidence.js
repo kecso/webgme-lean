@@ -2,7 +2,7 @@
 
 const WORDS = {
     passed: '✓ Proved', failed: '✗ Failed', error: '! Not checked', queued: '… Waiting',
-    checking: '… Checking', superseded: '– Skipped', none: '– No evidence'
+    checking: '… Checking', none: '– No evidence'
 };
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -94,8 +94,7 @@ async function drawDetail() {
         shown = key;
         $('detail').replaceChildren(title, status,
             result.error ? el('pre', {}, result.error) : el('p', {class: 'quiet'}, {
-                superseded: 'A newer commit arrived before this one was checked.',
-                none: 'This commit has not been checked.'
+                none: 'This commit has not been checked.', queued: 'Waiting for earlier commits.'
             }[result.status] || 'Lean is working on it.'),
             pending ? null : el('button', {onclick: () => request(commit.hash, check.id)}, 'Check this commit'));
         return;
