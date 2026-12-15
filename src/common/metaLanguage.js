@@ -60,7 +60,11 @@ var FUNCTIONS = [
     {label: 'any', detail: 'Existential check', documentation: 'any(collection, predicate)'},
     {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'},
     {label: 'descendants', detail: 'Every node of a concept below the scope',
-        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its children'}
+        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its children'},
+    {label: 'supported', detail: 'Ends in evidence',
+        documentation: 'supported(node, Connection, Evidence, Reference->pointer): something is given in support of ' +
+            'the node, and all of it ends in Evidence, without circles. Connections lead from src to dst. The ' +
+            'last part is optional: a Reference stands for the node its pointer names.'}
 ];
 
 var NAVIGATION = ['children', 'parent', 'siblings'];
@@ -697,6 +701,8 @@ function createLanguageServer(language) {
         var setRe = idRe('constraintset\\s+\\w+\\s+for\\s+(ID)', 'g');
         var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
         var descendantsRe = idRe('\\bdescendants\\s*\\(\\s*(ID)', 'g');
+        var supportedRe = idRe('\\bsupported\\s*\\([^,()]*,\\s*(ID)\\s*,\\s*(ID)\\s*(?:,\\s*(ID)\\s*->)?', 'g');
+        var at;
         var attributeRe = idRe('(?:\\b|(?=«))(ID)\\.(ID)', 'g');
         var pointerRe = idRe('(?:\\b|(?=«))(ID)->(ID)', 'g');
         var setAccessRe = idRe('(?:\\b|(?=«))(ID)\\[(ID)\\]', 'g');
@@ -713,6 +719,13 @@ function createLanguageServer(language) {
             if (!/\bin\s*$/.test(text.slice(0, match.index))) {
                 unknownType(text, diagnostics, match.index + match[0].lastIndexOf(match[1]), match[1]);
             }
+        }
+        while ((match = supportedRe.exec(text))) {
+            at = match.index + match[0].length;
+            match.slice(1).filter(Boolean).reverse().forEach(function (concept) {
+                at = text.lastIndexOf(concept, at - 1);
+                unknownType(text, diagnostics, at, concept);
+            });
         }
         while ((match = attributeRe.exec(text))) {
             checkAccess(text, diagnostics, match, 'attribute');

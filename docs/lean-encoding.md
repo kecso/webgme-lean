@@ -142,6 +142,37 @@ after `_depth` levels, and `_descendants_complete` proves that no node sits at t
 node below the scope is left out of a `forall`. If either fails, the diagnosis reports a
 generator error, not a model error.
 
+### Support
+
+`supported(g, SupportedBy, Solution, SupportRef->Ref)` is stated with the library module
+`WebGMELean.Argument`, which is written and proved once, for every model:
+
+```lean
+inductive Supported : Nat → Prop where
+  | intro : a.Developed x → (∀ y, (x, y) ∈ a.arrows → Supported y) → Supported x
+
+theorem within_iff_supported : a.within a.enough x = true ↔ a.Supported x
+theorem supported_iff : a.Supported x ↔
+    (a.Developed x ∧ ∀ y, a.Reaches x y → a.Developed y) ∧
+    (¬ a.Reaches x x ∧ ∀ y, a.Reaches x y → ¬ a.Reaches y y)
+```
+
+`within` is the procedure `decide` runs. The first theorem says it is right in both directions, so a
+failed check is a fact about the model. The second says what a supported claim amounts to: nothing at
+or below it is undeveloped, and nothing at or below it is on a circle.
+
+The generated part turns the model into an `Argument`: one arrow per connection (`src` to `dst`) and
+per reference, between node numbers. `_number_faithful_*` proves that every node is found under its
+own number. An arrow whose end is missing or outside the scope leads to a number no node has, so the
+claim it starts from is not supported. An arrow without a start is left out, as it supports nothing.
+
+## When Lean cannot settle a constraint
+
+`decide` either proves a constraint, or reports that it "proved that the proposition is false", or
+stops for another reason, such as its recursion limit. Only the second means that the model breaks
+the constraint. The third is reported as "Lean could not settle …", and is never recorded as a
+verdict.
+
 ## Where to write constraints
 
 Definitions that come from the metamodel are fixed. Definitions you add go in the highlighted area, after those definitions and before `end Namespace`.

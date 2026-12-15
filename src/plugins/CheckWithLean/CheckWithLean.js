@@ -310,7 +310,8 @@ define([
     }
 
     /**
-     * What a result depends on: the three generated modules and the Lean version. The same key
+     * What a result depends on: the three generated modules, the library files they rest on and the
+     * Lean version. The same key
      * means the same proof, whatever commit it was generated from.
      */
     function inputKey(program, leanDir) {
@@ -318,10 +319,14 @@ define([
             domain: sha256(program.domainModule),
             constraints: sha256(program.constraintsModule),
             model: sha256(program.modelModule),
+            library: sha256((program.library || []).map(function (file) {
+                return fs.readFileSync(path.join(leanDir, file), 'utf8');
+            }).join('\n')),
             toolchain: fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8').trim()
         };
         return {
-            hash: sha256([inputs.domain, inputs.constraints, inputs.model, inputs.toolchain].join('\n')),
+            hash: sha256([inputs.domain, inputs.constraints, inputs.model, inputs.library,
+                inputs.toolchain].join('\n')),
             inputs: inputs
         };
     }
@@ -639,6 +644,9 @@ define([
                 if (program && program.modelModule) {
                     files['Check.lean'] = program.modelModule;
                 }
+                (program && program.library || []).forEach(function (file) {
+                    files[path.basename(file)] = fs.readFileSync(path.join(leanDir, file), 'utf8');
+                });
                 if (program && program.source) {
                     files['model.lean'] = program.source;
                 }

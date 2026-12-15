@@ -134,7 +134,7 @@ define([
                 'true', 'false', 'null'
             ],
             functions: [
-                'count', 'isEmpty', 'all', 'any', 'unique',
+                'count', 'isEmpty', 'all', 'any', 'unique', 'supported',
                 'reachableVia', 'reachableBy', 'connected', 'pointingTo',
                 'children', 'parent', 'siblings'
             ],

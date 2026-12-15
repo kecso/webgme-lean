@@ -62,7 +62,7 @@ function drawHistory() {
 
 function theoremRow(theorem) {
     return el('div', {}, el('div', {class: theorem.status},
-        (theorem.status === 'proved' ? '✓ ' : '✗ ') + theorem.name.replace(/_holds$/, '')),
+        ({proved: '✓ ', failed: '✗ '}[theorem.status] || '? ') + theorem.name.replace(/_holds$/, '')),
         theorem.statement ? el('code', {}, theorem.statement) : null,
         (theorem.brokenBy || []).length ? el('details', theorem.brokenBy.length <= 5 ? {open: ''} : {},
             el('summary', {}, 'Broken by ' + theorem.brokenBy.length + ' element(s)'),

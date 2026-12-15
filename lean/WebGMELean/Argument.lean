@@ -19,6 +19,7 @@ structure Argument where
   /-- `(x, y)`: x is supported by y. -/
   arrows : List (Nat × Nat)
   evidence : List Nat
+  deriving DecidableEq
 
 namespace Argument
 
@@ -339,6 +340,25 @@ theorem supported_iff {x : Nat} :
   · intro ⟨⟨developed, developed_below⟩, ⟨no_circle, no_circle_below⟩⟩
     exact supported_of_walk _ [x] x (Nat.le_refl _) (fun p p_in => Or.inl (List.mem_singleton.mp p_in))
       developed developed_below no_circle no_circle_below
+
+/-! ## Where the trouble is
+
+For messages only: nothing is proved about these, and no theorem uses them. One undeveloped claim
+leaves every claim above it unsupported, so a list of all unsupported claims hides the cause. -/
+
+/-- The items at the end of one or more arrows from x. -/
+def reached (x : Nat) : List Nat :=
+  let rec grow : Nat → List Nat → List Nat
+    | 0, seen => seen
+    | steps + 1, seen => grow steps (seen ++ (seen.bind a.below).filter fun y => !seen.contains y).eraseDups
+  grow a.arrows.length (a.below x).eraseDups
+
+/-- The unsupported items at or below `items` that are the cause: nothing below them is unsupported
+except `missing` (the end of an arrow that leads nowhere), or they lie on a circle. -/
+def faults (missing : Nat) (items : List Nat) : List Nat :=
+  let unsupported := fun y => !a.within a.enough y
+  ((items ++ items.bind a.reached).eraseDups.filter fun x => x != missing && unsupported x).filter fun x =>
+    ((a.below x).all fun y => y == missing || !unsupported y) || (a.reached x).contains x
 
 end Argument
 end WebGMELean

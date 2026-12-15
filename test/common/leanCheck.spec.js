@@ -257,6 +257,25 @@ describe('leanCheck', function () {
         });
     });
 
+    it('does not take a check that Lean gave up on for a verdict', function () {
+        var program = programFor(2);
+        var line = program.source.split('\n').findIndex(function (entry) {
+            return entry.indexOf('theorem ExactlyOne_holds') === 0;
+        }) + 1;
+        var options = {
+            source: program.source,
+            log: '/tmp/fail.lean:' + line + ':61: error: maximum recursion depth has been reached\n',
+            text: text, nodes: box(2), rootId: '/box', ok: false, finished: true, exitCode: 1
+        };
+        var results = leanCheck.theoremResults(options);
+        assert.strictEqual(results.status, 'error');
+        assert.match(results.error, /could not settle ExactlyOne.*maximum recursion depth/);
+        assert.strictEqual(results.theorems.filter(function (item) {
+            return item.name === 'ExactlyOne_holds';
+        })[0].status, 'unknown');
+        assert.match(leanCheck.diagnoseRun(options).failures[0].detail, /could not settle ExactlyOne/);
+    });
+
     it('names the constraint that a Lean error points at', function () {
         var program = programFor(2);
         var line = program.source.split('\n').findIndex(function (entry) {
@@ -264,7 +283,8 @@ describe('leanCheck', function () {
         }) + 1;
         var diagnosis = leanCheck.diagnoseRun({
             source: program.source,
-            log: '/tmp/fail.lean:' + line + ':61: error: type mismatch\n  rfl\n',
+            log: '/tmp/fail.lean:' + line + ':61: error: tactic \'decide\' proved that the proposition\n' +
+                '  ExactlyOne checkedModel\nis false\n',
             text: text,
             nodes: box(2),
             rootId: '/box',
