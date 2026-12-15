@@ -286,22 +286,35 @@ Parser.prototype.parseConstraint = function () {
 };
 
 Parser.prototype.parseExpr = function () {
-    if (this.at('forall') || this.at('exists')) {
+    if (this.at('forall') || this.at('exists') || this.atOne()) {
         return this.parseQuantifier();
     }
     return this.parseImplies();
 };
 
+// `one x in T: ...`: exactly one. Not a reserved word, so a variable may still be called one.
+Parser.prototype.atOne = function () {
+    var name = this.tokens[this.pos + 1];
+    var within = this.tokens[this.pos + 2];
+    return this.at('ident') && this.peek().v === 'one' && !!name && name.k === 'ident' && !!within && within.k === 'in';
+};
+
 Parser.prototype.parseQuantifier = function () {
-    var quantifier = this.next().k;
+    var quantifier = this.atOne() ? this.next().v : this.next().k;
     var variable = this.expect('ident').v;
     this.expect('in');
     var domain = this.expect('ident').v;
     var within = 'children';
+    var below = null;
     // `descendants(T)`: every T anywhere below the scope, not only its direct children.
     if (domain === 'descendants' && this.at('(')) {
         this.next();
         domain = this.expect('ident').v;
+        // `descendants(T, m)`: every T below m, which an enclosing quantifier ranges over.
+        if (this.at(',')) {
+            this.next();
+            below = this.expect('ident').v;
+        }
         this.expect(')');
         within = 'descendants';
     }
@@ -317,6 +330,7 @@ Parser.prototype.parseQuantifier = function () {
         variable: variable,
         domain: domain,
         within: within,
+        below: below,
         condition: condition,
         body: this.parseExpr()
     };

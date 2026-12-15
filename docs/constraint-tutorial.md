@@ -491,6 +491,28 @@ forall r in descendants(Requirement): r.Id != ""
 unique(descendants(Requirement), Id)
 ```
 
+#### `descendants(Type, node)` — Every `Type` below one node
+
+`node` is the variable of an enclosing quantifier:
+
+```
+// Every hazard in a hazard log has a name
+forall log in descendants(HazardModel):
+  forall h in descendants(Hazard, log): h.name != ""
+```
+
+### Exactly one
+
+#### `one x in Type: condition` — The condition holds for exactly one `x`
+
+```
+// Every hazard in the log is named in exactly one bowtie
+forall log in descendants(HazardModel):
+  forall h in descendants(Hazard, log):
+    one d in descendants(DRM):
+      exists k in descendants(Hazard, d): k.name == h.name
+```
+
 ### Support
 
 #### `supported(node, Connection, Evidence, Reference->pointer)` — The node's support ends in evidence

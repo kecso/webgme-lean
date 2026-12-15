@@ -119,7 +119,8 @@ async function drawDetail() {
         el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Download the Lean files'),
         el('h3', {}, 'Constraints: ' + proved(of('constraint')) + ' of ' + of('constraint').length + ' proved'),
         ...of('constraint').map(theoremRow),
-        el('h3', {}, 'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' proved'),
+        el('h3', {}, proof.constraintsOnly ? 'Metamodel rules: not part of this check' :
+            'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' proved'),
         ...metaFailures(proof.theorems),
         el('h3', {}, 'Generator self-checks: ' + proved(of('generator')) + ' of ' + of('generator').length + ' proved'));
 }

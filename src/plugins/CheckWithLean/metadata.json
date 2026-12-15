@@ -29,6 +29,14 @@
       "readOnly": false
     },
     {
+      "name": "constraintsOnly",
+      "displayName": "Constraints only",
+      "description": "Give Lean only the nodes the constraints can read, and leave out the META rules. For models too large to check as a whole.",
+      "value": false,
+      "valueType": "boolean",
+      "readOnly": false
+    },
+    {
       "name": "generateOnly",
       "displayName": "Generate only",
       "description": "Report the hash of the generated Lean input without running Lean. The evidence store uses it to find an earlier result for the same input.",

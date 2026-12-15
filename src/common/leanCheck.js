@@ -270,12 +270,20 @@
 
     // Every node of `typeName` below the scope, at any depth. The model module supplies the
     // `_Descendants` instance; see emitDescendants.
-    function descendantsCollection(typeName, modelName) {
+    function descendantsCollection(typeName, modelName, below, env, scopeType) {
+        var bound = below && boundVar(env, below);
+        if (below && !bound) {
+            throw new Error('Unknown name "' + below + '" in descendants(' + typeName + ', ' + below + ').');
+        }
+        if (bound) {
+            return '(_Below.below ' + leanIdent(scopeType) + ' (node := ' + leanIdent(typeName) + ') ' +
+                bound.lean + '._id)';
+        }
         return '(_Descendants.descendants (node := ' + leanIdent(typeName) + ') ' + modelName + ')';
     }
 
     // The collection a quantifier ranges over, and the Lean type of its elements.
-    function quantDomain(expr, types, scopeType, modelName) {
+    function quantDomain(expr, types, scopeType, modelName, env) {
         var elementType = expr.domain;
         var contained;
         var chain;
@@ -284,7 +292,8 @@
             throw new Error('Unknown concept "' + expr.domain + '".');
         }
         if (expr.within === 'descendants') {
-            return {list: descendantsCollection(expr.domain, modelName), elementType: expr.domain};
+            return {list: descendantsCollection(expr.domain, modelName, expr.below, env, scopeType),
+                elementType: expr.domain};
         }
         contained = containedNames(types, scopeType);
         if (!contained[expr.domain]) {
@@ -302,10 +311,17 @@
     // The concept named by `descendants(T)`.
     function descendantsArg(expr) {
         var arg = expr.args && expr.args[0];
-        if (expr.args.length !== 1 || !arg || arg.k !== 'name') {
-            throw new Error('descendants takes one concept, as in descendants(Hazard).');
+        if (expr.args.length < 1 || expr.args.length > 2 || !arg || arg.k !== 'name' ||
+                (expr.args[1] && expr.args[1].k !== 'name')) {
+            throw new Error('descendants takes a concept and optionally a node to look below, as in ' +
+                'descendants(Hazard) or descendants(Hazard, m).');
         }
         return arg.name;
+    }
+
+    // The node a `descendants(T, m)` call looks below, or null for the scope.
+    function descendantsBelow(expr) {
+        return expr.args[1] ? expr.args[1].name : null;
     }
 
     /**
@@ -409,7 +425,101 @@
             translateExpr(parts.item, env, types, scopeType) + ')._id))';
     }
 
-    // Concepts read through `descendants(...)`, in the order they first appear.
+    // Visits every expression in the constraints.
+    function eachExpr(constraints, visit) {
+        function walk(expr) {
+            if (!expr || typeof expr !== 'object') {
+                return;
+            }
+            if (expr.k) {
+                visit(expr);
+            }
+            Object.keys(expr).forEach(function (key) {
+                walk(expr[key]);
+            });
+        }
+        (constraints || []).forEach(function (constraint) {
+            walk(constraint.body);
+        });
+    }
+
+    // Concepts read through `descendants(T, m)`, in the order they first appear.
+    function belowTypes(constraints) {
+        var found = [];
+        eachExpr(constraints, function (expr) {
+            var name = expr.k === 'quant' && expr.below ? expr.domain :
+                expr.k === 'call' && expr.name === 'descendants' && descendantsBelow(expr) ? descendantsArg(expr) : null;
+            if (name && found.indexOf(name) === -1) {
+                found.push(name);
+            }
+        });
+        return found;
+    }
+
+    function usesOne(constraints) {
+        var found = false;
+        eachExpr(constraints, function (expr) {
+            found = found || (expr.k === 'quant' && expr.q === 'one');
+        });
+        return found;
+    }
+
+    /**
+     * The nodes a constraint set can read: every node of a concept it names, what those point at
+     * or hold in sets (and so on), and the nodes these sit in. A value read from a node that is
+     * kept is the same as in the whole model. Children that are left out are left out of the
+     * child lists too, so a constraint may not read those lists itself.
+     */
+    function readableNodes(nodes, rootId, constraints, types) {
+        var byId = {};
+        var parents = {};
+        var kept = {};
+        var named = {};
+        var queue = [rootId];
+        eachExpr(constraints, function (expr) {
+            [expr.k === 'quant' && expr.domain, expr.k === 'name' && expr.name].forEach(function (name) {
+                if (name && types[name]) {
+                    named[name] = true;
+                }
+            });
+            if ((expr.k === 'attr' && expr.name === 'children') || (expr.k === 'call' && expr.name === 'children')) {
+                throw new Error('A constraint that reads .children needs the whole model; ' +
+                    'turn off "Constraints only".');
+            }
+        });
+        nodes.forEach(function (node) {
+            byId[node.id] = node;
+            (node.children || []).forEach(function (childId) {
+                parents[childId] = node.id;
+            });
+            if (Object.keys(named).some(function (name) { return isSubtype(types, node.metaType, name); })) {
+                queue.push(node.id);
+            }
+        });
+        while (queue.length) {
+            var node = byId[queue.pop()];
+            if (!node || kept[node.id]) {
+                continue;
+            }
+            kept[node.id] = true;
+            queue.push(parents[node.id]);
+            Object.keys(node.pointers || {}).forEach(function (name) {
+                queue.push(node.pointers[name]);
+            });
+            Object.keys(node.sets || {}).forEach(function (name) {
+                queue.push.apply(queue, node.sets[name] || []);
+            });
+        }
+        return nodes.filter(function (node) {
+            return kept[node.id];
+        }).map(function (node) {
+            return Object.assign({}, node, {children: (node.children || []).filter(function (childId) {
+                return kept[childId];
+            })});
+        });
+    }
+
+    // Concepts read through `descendants(T)`, in the order they first appear.
     function descendantTypes(constraints) {
         var found = [];
         function note(name) {
@@ -421,10 +531,10 @@
             if (!expr || typeof expr !== 'object') {
                 return;
             }
-            if (expr.k === 'quant' && expr.within === 'descendants') {
+            if (expr.k === 'quant' && expr.within === 'descendants' && !expr.below) {
                 note(expr.domain);
             }
-            if (expr.k === 'call' && expr.name === 'descendants') {
+            if (expr.k === 'call' && expr.name === 'descendants' && !descendantsBelow(expr)) {
                 note(descendantsArg(expr));
             }
             if (expr.k === 'call' && expr.name === 'supported') {
@@ -489,7 +599,9 @@
             return '[_Contained ' + leanIdent(scopeType) + ' ' + leanIdent(host) + ']';
         }).concat(descendantTypes(constraints).map(function (typeName) {
             return '[_Descendants ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
-        })).concat(supportCalls(constraints).length ? ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
+        })).concat(belowTypes(constraints).map(function (typeName) {
+            return '[_Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
+        }), supportCalls(constraints).length ? ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
     }
 
     function translateExpr(expr, env, types, scopeType) {
@@ -562,7 +674,7 @@
                 throw new Error('Lean check does not encode "' + expr.name + '" yet.');
             }
             if (expr.name === 'descendants') {
-                return descendantsCollection(descendantsArg(expr), env.model);
+                return descendantsCollection(descendantsArg(expr), env.model, descendantsBelow(expr), env, scopeType);
             }
             if (expr.name === 'unique') {
                 return '(decide ' + uniqueProp(expr, env, types, scopeType) + ')';
@@ -593,6 +705,13 @@
             if ((expr.op === '==' || expr.op === '!=') &&
                     (expr.left.k === 'null' || expr.right.k === 'null')) {
                 return nullCompare(expr, env, types, scopeType);
+            }
+            if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
+                owner = byIds(expr, env, types);
+                if (owner) {
+                    return expr.op === 'in' ? owner.right + '.contains ' + owner.left :
+                        '(' + owner.left + ' ' + expr.op + ' ' + owner.right + ')';
+                }
             }
             if (looksOptionalNone(expr) && optionValued(expr.left) !== optionValued(expr.right)) {
                 if (expr.op !== '==' && expr.op !== '!=') {
@@ -630,6 +749,58 @@
             throw new Error('Unknown operator "' + expr.op + '".');
         }
         throw new Error('Cannot translate this expression to Lean.');
+    }
+
+    /**
+     * Node identity stated with ids, for the comparisons Lean cannot type as they are: a node against
+     * a set or pointer that may hold several concepts, or that holds ids. Null for any other
+     * comparison.
+     */
+    function byIds(expr, env, types) {
+        function nodeId(side) {
+            var bound = side.k === 'name' ? boundVar(env, side.name) : null;
+            return bound ? {term: bound.lean + '._id', typeName: bound.typeName} : null;
+        }
+        // The ids in a set of a bound node, or at the end of its pointer.
+        function idsOf(side, kind, name, node) {
+            var bound = side.expr && side.expr.k === 'name' ? boundVar(env, side.expr.name) : null;
+            var targets = null;
+            var field;
+            if (!bound) {
+                return null;
+            }
+            inherited(types, bound.typeName, kind).forEach(function (item) {
+                if (item.name === name) {
+                    targets = (kind === 'sets' ? item.memberTypes : item.targetTypes) || [];
+                }
+            });
+            if (!targets) {
+                return null;
+            }
+            field = bound.lean + '.' + leanIdent(name);
+            if (holdsIds(types, declaringType(types, bound.typeName, kind, name), targets)) {
+                return field;
+            }
+            return targets.length === 1 && targets[0] === node.typeName ? null :
+                '(' + field + '.map fun e => e._id)';
+        }
+        var left = nodeId(expr.left);
+        var right = nodeId(expr.right);
+        var ids;
+        if (expr.op === 'in') {
+            ids = left && expr.right.k === 'set' && expr.right.index && expr.right.index.k === 'str' &&
+                idsOf(expr.right, 'sets', expr.right.index.v, left);
+            return ids ? {left: left.term, right: ids} : null;
+        }
+        if (right && expr.left.k === 'ptr') {
+            ids = idsOf(expr.left, 'pointers', expr.left.name, right);
+            return ids ? {left: ids, right: 'some ' + right.term} : null;
+        }
+        if (left && expr.right.k === 'ptr') {
+            ids = idsOf(expr.right, 'pointers', expr.right.name, left);
+            return ids ? {left: ids, right: 'some ' + left.term} : null;
+        }
+        return null;
     }
 
     // Lean types whose `==` agrees with `=`, so a comparison can be stated as a proposition.
@@ -714,6 +885,12 @@
                 right = translateProp(expr.right, env, types, scopeType);
                 return '(' + left + ' ' + {and: '∧', or: '∨', implies: '→'}[expr.op] + ' ' + right + ')';
             }
+            if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
+                left = byIds(expr, env, types);
+                if (left) {
+                    return '(' + left.left + ' ' + {in: '∈', '==': '=', '!=': '≠'}[expr.op] + ' ' + left.right + ')';
+                }
+            }
             if (['==', '!=', '<', '>', '<=', '>='].indexOf(expr.op) !== -1 && comparable(expr, env, types)) {
                 left = translateExpr(expr.left, env, types, scopeType);
                 right = translateExpr(expr.right, env, types, scopeType);
@@ -783,12 +960,20 @@
                 .concat(offenders(expr.right, env, types, scopeType));
         }
         if (expr.k === 'quant' && expr.q === 'forall') {
-            domain = quantDomain(expr, types, scopeType, env.model);
+            domain = quantDomain(expr, types, scopeType, env.model, env);
             if (!types[domain.elementType]) {
                 return [];
             }
             next = {model: env.model, vars: Object.create(env.vars)};
             next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            if (expr.body.k === 'quant' && expr.body.q === 'forall') {
+                // Name the inner elements, which are what fails.
+                list = expr.condition ? '(' + domain.list + '.filter fun ' + leanIdent(expr.variable) + ' => decide ' +
+                    wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : domain.list;
+                return offenders(expr.body, next, types, scopeType).map(function (ids) {
+                    return '(' + list + '.bind fun ' + leanIdent(expr.variable) + ' => ' + ids + ')';
+                });
+            }
             body = translateProp(expr.body, next, types, scopeType);
             if (expr.condition) {
                 body = '(' + translateProp(expr.condition, next, types, scopeType) + ' → ' + body + ')';
@@ -832,7 +1017,7 @@
 
     function translateQuantProp(expr, env, types, scopeType) {
         var leanVar = leanIdent(expr.variable);
-        var domain = quantDomain(expr, types, scopeType, env.model);
+        var domain = quantDomain(expr, types, scopeType, env.model, env);
         var next = {
             model: env.model,
             vars: Object.create(env.vars)
@@ -843,6 +1028,9 @@
         if (expr.condition) {
             var cond = translateProp(expr.condition, next, types, scopeType);
             body = expr.q === 'forall' ? '(' + cond + ' → ' + body + ')' : '(' + cond + ' ∧ ' + body + ')';
+        }
+        if (expr.q === 'one') {
+            return '(WebGMELean.ExactlyOne ' + list + ' fun ' + leanVar + ' => ' + body + ')';
         }
         return '(' + (expr.q === 'forall' ? '∀ ' : '∃ ') + leanVar + ' ∈ ' + list + ', ' + body + ')';
     }
@@ -889,8 +1077,11 @@
     }
 
     function translateQuant(expr, env, types, scopeType) {
+        if (expr.q === 'one') {
+            return '(decide ' + translateQuantProp(expr, env, types, scopeType) + ')';
+        }
         var leanVar = leanIdent(expr.variable);
-        var domain = quantDomain(expr, types, scopeType, env.model);
+        var domain = quantDomain(expr, types, scopeType, env.model, env);
         var next = {
             model: env.model,
             vars: Object.create(env.vars)
@@ -1273,7 +1464,7 @@
         ''
     ];
 
-    // Only with supported(...): arrows between numbered nodes, for WebGMELean.Argument.
+    // Only with supported(...) and descendants(T, m): nodes by number, and arrows between them, for WebGMELean.Argument.
     var SUPPORT_PRELUDE = [
         '-- The number of each node of the model, and one number that no node has.',
         'class _Numbered (scope : Type) where',
@@ -1288,6 +1479,10 @@
         'def _arrow (scope : Type) [_Numbered scope] (source target : Option _NodeId) : Option (Nat × Nat) :=',
         '  (source.bind (_Numbered.number scope)).map fun x =>',
         '    (x, (target.bind (_Numbered.number scope)).getD (_Numbered.missing scope))',
+        '',
+        '-- Every node of type `node` below the node with this id, at any depth.',
+        'class _Below (scope node : Type) where',
+        '  below : _NodeId → List node',
         ''
     ];
 
@@ -1377,6 +1572,18 @@
         return chunks.join('\n');
     }
 
+    // `_depth` levels reach the bottom from the root (`_descendants_complete`), so also from any
+    // node below it.
+    function emitBelow(scopeType, typeNames) {
+        return typeNames.map(function (typeName) {
+            return 'instance : _Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ' where\n' +
+                '  below id := match _Numbered.number ' + leanIdent(scopeType) + ' id with\n' +
+                '    | some i => ((_subtree _kids _depth i).drop 1).filterMap ' +
+                leanFix.derivedIdent('_nth', typeName) + '\n' +
+                '    | none => []\n';
+        }).join('\n');
+    }
+
     // The model's side of supported(...). The number found for an id counts only when the node with
     // that number has that id, so two ids never share a number. `_number_faithful` proves that every
     // node is found under its own number.
@@ -1419,6 +1626,8 @@
         var descendantsUsed;
         var prelude = [];
         var supports = [];
+        var below = [];
+        var library;
         var libraryImport;
 
         if (!scopeType || !types[scopeType]) {
@@ -1435,6 +1644,11 @@
         try {
             var nodesById = {};
             var parentOf = {};
+            if (options.constraintsOnly) {
+                nodes = readableNodes(nodes, rootId, parsed.constraints, types);
+                modelBody.push('-- Only the nodes that the constraints can read. META rules are not checked here.');
+                modelBody.push('');
+            }
             nodes.forEach(function (node) {
                 nodesById[node.id] = node;
                 (node.children || []).forEach(function (childId) {
@@ -1460,15 +1674,20 @@
             modelBody.push('');
             readers = {};
             modelBody.push(emitContained(scopeType, types, nodes, rootId, readers));
+            below = belowTypes(parsed.constraints);
             descendantsUsed = descendantTypes(parsed.constraints);
+            descendantsUsed = descendantsUsed.concat(below.filter(function (name) {
+                return descendantsUsed.indexOf(name) === -1;
+            }));
             if (descendantsUsed.length) {
                 prelude = DESCENDANTS_PRELUDE.slice();
                 modelBody.push(emitDescendants(scopeType, types, ordered, rootId, descendantsUsed));
             }
             supports = supportCalls(parsed.constraints);
-            if (supports.length) {
+            if (supports.length || below.length) {
                 prelude = prelude.concat(SUPPORT_PRELUDE);
                 modelBody.push(emitNumbering(scopeType, ordered, rootId));
+                modelBody.push(emitBelow(scopeType, below));
                 supports.forEach(function (parts) {
                     constraintDefs = constraintDefs.concat(supportDef(parts, types, scopeType));
                 });
@@ -1497,21 +1716,26 @@
                 });
                 theorems.push('');
             });
-            metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
-                theorems.push(line);
-            });
+            if (!options.constraintsOnly) {
+                metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
+                    theorems.push(line);
+                });
+            }
         } catch (err) {
             return fail(err.message || String(err));
         }
 
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
-        libraryImport = supports.length ? 'import WebGMELean.Argument\n' : '';
+        library = (supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
+        libraryImport = library.map(function (name) { return 'import WebGMELean.' + name + '\n'; }).join('');
         return {
             ok: true,
             error: '',
             proved: (parsed.constraints || []).length,
             // Files of the Lean library that the program's theorems rest on.
-            library: supports.length ? ['WebGMELean/Argument.lean'] : [],
+            library: library.map(function (name) { return 'WebGMELean/' + name + '.lean'; }),
+            // How many nodes the program holds; fewer than the model has with constraintsOnly.
+            nodeCount: nodes.length,
             namespace: namespace,
             // Types and META rules: changes only with the META.
             domainModule: domainSource.replace(/\s*$/, '') + '\n\nend ' + namespace + '\n',

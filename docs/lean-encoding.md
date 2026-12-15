@@ -166,6 +166,38 @@ per reference, between node numbers. `_number_faithful_*` proves that every node
 own number. An arrow whose end is missing or outside the scope leads to a number no node has, so the
 claim it starts from is not supported. An arrow without a start is left out, as it supports nothing.
 
+### Coverage
+
+| Dialect | Lean |
+| --- | --- |
+| `descendants(T, m)`: every `T` below node `m` | `(_Below.below Scope (node := T) m._id)` |
+| `one x in T: body` | `WebGMELean.ExactlyOne list fun x => body` |
+| `x in y[Set]` where the set may hold several concepts | `x._id ∈ (y.Set.map fun e => e._id)` |
+
+`forall a in A: exists p in P: ...` is `WebGMELean.Covered` as it stands, so the theorems in
+`WebGMELean.Coverage` apply to it for every model:
+
+```lean
+theorem Covered.without_iff (covered : Covered items providers covers) (q) (a_in : a ∈ items) :
+    (¬ ∃ p ∈ providers, p ≠ q ∧ covers a p) ↔ OnlyCover providers covers q a
+```
+
+Removing a provider leaves uncovered exactly what it alone covers. `Covered.of_or` does the same for a
+rule with providers of two concepts. A constraint is a definition over any `checked` value of the scope
+concept, so a consequence can be stated and proved for all of them, without a model: see
+`theorems/coverage.lean` in nfm2027-bluerov.
+
+## Checking constraints only
+
+With CheckWithLean's `constraintsOnly`, Lean gets only the nodes the constraints can read: every node of
+a concept they name, whatever those point at or hold in sets (and so on), and the nodes they all sit in.
+META rules are not stated, since they are about every node. This makes large scopes feasible: for the
+BlueROV modeling view, 112 of 3,681 nodes. It also means that an edit elsewhere leaves the Lean input
+unchanged, so an earlier result is reused.
+
+What is left out is chosen by the generator, and Lean does not check that choice. It is part of what is
+trusted, like the node values themselves. Rules that read `.children` are refused in this mode.
+
 ## When Lean cannot settle a constraint
 
 `decide` either proves a constraint, or reports that it "proved that the proposition is false", or

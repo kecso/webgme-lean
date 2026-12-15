@@ -624,6 +624,7 @@ define([
                     rootId: rootPath,
                     nodes: described,
                     text: text,
+                    constraintsOnly: !!config.constraintsOnly,
                     types: indexTypes(dsl.typeDefinitions)
                 });
             } catch (buildErr) {
@@ -711,6 +712,10 @@ define([
                     projectId: self.projectId,
                     commitHash: self.commitHash,
                     rootHash: self.core.getHash(self.rootNode),
+                    // With constraintsOnly, fewer nodes are checked than the scope holds, and no META rules.
+                    constraintsOnly: !!config.constraintsOnly,
+                    nodesInScope: described.length,
+                    nodesChecked: program.nodeCount,
                     nodePath: rootPath,
                     nodeName: rootRecord.name,
                     scope: modelType,

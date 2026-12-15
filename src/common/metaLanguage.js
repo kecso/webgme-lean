@@ -40,6 +40,7 @@ function spell(name) {
 var KEYWORDS = [
     {label: 'forall', detail: 'Universal quantifier', documentation: 'forall <var> in <Type> [where <cond>]: <body>'},
     {label: 'exists', detail: 'Existential quantifier', documentation: 'exists <var> in <Type> [where <cond>]: <body>'},
+    {label: 'one', detail: 'Exactly one', documentation: 'one <var> in <Type> [where <cond>]: <body> holds for exactly one'},
     {label: 'in', detail: 'Membership', documentation: 'Used with forall/exists to iterate over a type'},
     {label: 'where', detail: 'Filter', documentation: 'Optional filter on a quantifier'},
     {label: 'implies', detail: 'Implication', documentation: 'A implies B'},
@@ -60,7 +61,8 @@ var FUNCTIONS = [
     {label: 'any', detail: 'Existential check', documentation: 'any(collection, predicate)'},
     {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'},
     {label: 'descendants', detail: 'Every node of a concept below the scope',
-        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its children'},
+        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its ' +
+            'children. descendants(Concept, m): every Concept below m'},
     {label: 'supported', detail: 'Ends in evidence',
         documentation: 'supported(node, Connection, Evidence, Reference->pointer): something is given in support of ' +
             'the node, and all of it ends in Evidence, without circles. Connections lead from src to dst. The ' +
@@ -487,7 +489,7 @@ function rangeOf(text, index, length) {
 var DOMAIN = '(?:descendants\\s*\\(\\s*)?(ID)';
 
 function bindingsBefore(text, index) {
-    var re = idRe('(?:forall|exists)\\s+(ID)\\s+in\\s+' + DOMAIN, 'g');
+    var re = idRe('(?:forall|exists|one)\\s+(ID)\\s+in\\s+' + DOMAIN, 'g');
     var bindings = {};
     var match;
     while ((match = re.exec(text))) {
@@ -699,7 +701,7 @@ function createLanguageServer(language) {
     function validate(text) {
         var diagnostics = [];
         var setRe = idRe('constraintset\\s+\\w+\\s+for\\s+(ID)', 'g');
-        var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
+        var quantRe = idRe('(?:forall|exists|one)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
         var descendantsRe = idRe('\\bdescendants\\s*\\(\\s*(ID)', 'g');
         var supportedRe = idRe('\\bsupported\\s*\\([^,()]*,\\s*(ID)\\s*,\\s*(ID)\\s*(?:,\\s*(ID)\\s*->)?', 'g');
         var at;

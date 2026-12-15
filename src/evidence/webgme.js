@@ -29,7 +29,8 @@ function createClient(baseUrl) {
                 activeNode: check.node,
                 activeSelection: [],
                 pluginConfig: {
-                    scope: check.scope, text: check.text, generateOnly: generateOnly, commitHash: commitHash
+                    scope: check.scope, text: check.text, generateOnly: generateOnly, commitHash: commitHash,
+                    constraintsOnly: !!check.constraintsOnly
                 }
             })
         });
