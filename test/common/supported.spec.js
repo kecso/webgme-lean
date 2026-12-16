@@ -139,6 +139,15 @@ describe('supported(...) (docs/lean-encoding.md#support)', function () {
         return nodes;
     }
 
+    it('gives every definition a name of its own, whatever the size of the model', function () {
+        var count;
+        var names;
+        for (count = 1; count < 700; count += 1) {
+            names = build(rows(count, 1, [])).source.match(/^def \S+/gm);
+            assert.strictEqual(new Set(names).size, names.length, count + ' claims');
+        }
+    });
+
     it('answers for hundreds of claims, and for a long row of them', function () {
         assert.strictEqual(check(rows(60, 5, [])), 'proved');
         assert.deepStrictEqual(check(rows(60, 5, [7, 50])), ['/a/r254', '/a/r39']);

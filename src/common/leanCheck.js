@@ -1416,18 +1416,19 @@
             parts.push('def ' + name + suffix + ' : _Tree ' + valueType + ' :=\n  ' + term);
             return name + suffix;
         }
-        function build(from, to, pad, whole) {
+        // `within`: already in a part of its own, so not cut again.
+        function build(from, to, pad, within) {
             var mid = Math.floor((from + to) / 2);
-            var term;
             if (from === to) {
                 return '.nil';
             }
-            term = '.node ' + (typeof sorted[mid][0] === 'number' ? sorted[mid][0] : idNumber(sorted[mid][0])) + ' ' +
-                sorted[mid][1] + [build(from, mid, pad + '  '), build(mid + 1, to, pad + '  ')].map(function (part) {
+            if (!within && to - from <= TREE_PART) {
+                return define('_' + from, build(from, to, '  ', true));
+            }
+            return '.node ' + (typeof sorted[mid][0] === 'number' ? sorted[mid][0] : idNumber(sorted[mid][0])) + ' ' +
+                sorted[mid][1] + [build(from, mid, pad + '  ', within), build(mid + 1, to, pad + '  ', within)].map(function (part) {
                     return part.charAt(0) === '.' && part !== '.nil' ? '\n' + pad + '  (' + part + ')' : ' ' + part;
                 }).join('');
-            // Cut where a part is large enough and what is above it is not yet.
-            return !whole && to - from <= TREE_PART && to - from > TREE_PART / 2 - 1 ? define('_' + from, term) : term;
         }
         define('', build(0, sorted.length, '  ', sorted.length <= TREE_PART));
         return parts.join('\n\n') + '\n\n';
