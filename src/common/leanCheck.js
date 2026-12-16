@@ -1183,6 +1183,17 @@
         return node.id === rootId ? 'checkedModel' : defName(node.id);
     }
 
+    // Lean takes a list literal of more than 64 items apart in a way that makes it postpone every ⟨...⟩
+    // in it, and a hundred of them exhaust its work limit. Short lists joined by ++ do not.
+    function listTerm(terms) {
+        var parts = [];
+        var start;
+        for (start = 0; start === 0 || start < terms.length; start += LIST_PART) {
+            parts.push('[' + terms.slice(start, start + LIST_PART).join(', ') + ']');
+        }
+        return parts.join(' ++ ');
+    }
+
     function emitNode(node, nodesById, types, rootId, parentOf) {
         var name = nodeTerm(node, rootId);
         var parentId = parentOf[node.id];
@@ -1194,9 +1205,9 @@
         lines.push('  _parent := ' + (parentId
             ? 'some ⟨' + leanString(parentId === '' ? '/' : parentId) + '⟩'
             : 'none'));
-        lines.push('  _containment := [' + childIds.map(function (childId) {
+        lines.push('  _containment := ' + listTerm(childIds.map(function (childId) {
             return '⟨' + leanString(childId === '' ? '/' : childId) + '⟩';
-        }).join(', ') + ']');
+        })));
         // Every pointer the node has set, wherever its target is. "Required" and `!= null` read this.
         lines.push('  _pointers := [' + Object.keys(node.pointers || {}).sort().filter(function (name) {
             return !!node.pointers[name];
@@ -1229,7 +1240,7 @@
                     holdsIds: holdsIds(types, owner, set.memberTypes)
                 }, memberId, nodesById);
             });
-            lines.push('  ' + leanIdent(set.name) + ' := [' + terms.join(', ') + ']');
+            lines.push('  ' + leanIdent(set.name) + ' := ' + listTerm(terms));
         });
         lines.push('}');
         return lines.join('\n');
@@ -1498,6 +1509,7 @@
 
     // A lookup by node number. `cases` are [number, value] pairs.
     var FAITHFUL_BLOCK = 64;
+    var LIST_PART = 32;
 
     function lookupChain(name, resultType, cases, fallback) {
         return [
@@ -1616,7 +1628,8 @@
         var constraintsImport = options && options.constraintsImport || 'Generated.Constraints';
         var namespace = (domainSource.match(/^namespace\s+(\S+)/m) || [])[1] || 'Domain';
         var parsed;
-        var modelBody = [];
+        // Lean's default recursion depth is too small for hundreds of nodes, or for one with a hundred children.
+        var modelBody = ['set_option maxRecDepth 100000', ''];
         var constraintDefs = [];
         var theorems = [];
         var env;
@@ -1706,8 +1719,6 @@
                     leanIdent(constraint.name) + ' checked) := by');
                 constraintDefs.push('  unfold ' + leanIdent(constraint.name) + '; infer_instance');
                 constraintDefs.push('');
-                // Deciding a rule over hundreds of nodes nests deeper than Lean's default allows.
-                theorems.push('set_option maxRecDepth 100000 in');
                 theorems.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
                     leanIdent(constraint.name) + ' checkedModel := by decide');
                 offenders(constraint.body, {model: 'checkedModel', vars: {}}, types, scopeType).forEach(function (ids) {

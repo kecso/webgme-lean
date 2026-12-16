@@ -108,6 +108,11 @@ function check(nodes, rule, options) {
 describe('coverage (docs/lean-encoding.md#coverage)', function () {
     this.timeout(60000);
 
+    it('checks a node with hundreds of children', function () {
+        var lamps = Array.from({length: 200}, function (_, i) { return '/x/lamp' + i; });
+        assert.strictEqual(check(plant(ALL, lamps), HANDLED), 'proved');
+    });
+
     before(function () {
         var built = spawnSync('lake', ['build', 'WebGMELean.Coverage'], {cwd: LEAN_DIR, encoding: 'utf8'});
         if (built.error) {

@@ -147,13 +147,18 @@ define([
             var stderr = '';
             var timer;
             try {
-                proc = childProcess.spawn(args[0], args.slice(1), {cwd: cwd});
+                // A process group of its own, so that the time limit also stops the lean that lake starts.
+                proc = childProcess.spawn(args[0], args.slice(1), {cwd: cwd, detached: true});
             } catch (err) {
                 resolve({code: 127, stdout: '', stderr: err.message || String(err), args: args});
                 return;
             }
             timer = setTimeout(function () {
-                proc.kill('SIGKILL');
+                try {
+                    process.kill(-proc.pid, 'SIGKILL');
+                } catch (err) {
+                    proc.kill('SIGKILL');
+                }
             }, timeoutMs || 120000);
             proc.stdout.on('data', function (chunk) {
                 stdout += chunk.toString();
