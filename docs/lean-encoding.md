@@ -184,8 +184,45 @@ theorem Covered.without_iff (covered : Covered items providers covers) (q) (a_in
 
 Removing a provider leaves uncovered exactly what it alone covers. `Covered.of_or` does the same for a
 rule with providers of two concepts. A constraint is a definition over any `checked` value of the scope
-concept, so a consequence can be stated and proved for all of them, without a model: see
-`theorems/coverage.lean` in nfm2027-bluerov.
+concept, so a consequence can be stated and proved for all of them, without a model. The common ones are
+generated ([below](#for-every-model)). For others, see `theorems/coverage.lean` in nfm2027-bluerov.
+
+## For every model
+
+`X_holds : X checkedModel` is about one model. For each part of a constraint that has one of these
+shapes, a second theorem is generated that is about every model of the metamodel:
+
+| Part of the constraint | Theorem | What it says |
+| --- | --- | --- |
+| `exists p in P: ...`, also as one side of `or` | `X_without_P` | If one P is taken away, the items left with nothing are exactly those that it alone served |
+| `supported(...)` | `X_means` | The rule holds exactly when every chain of support ends in evidence and none is a circle |
+| `one p in P: ...` | `X_one_P` | There is such a P, and any two are the same |
+| `unique(c, attr)` | `X_identifies` | Elements with the same value are the same element |
+
+`forall`, `where`, `implies` and `and` around such a part are followed. Any other part, such as
+`g.Id != ""`, gets no theorem: it already says all there is to say. For the rule
+`InputsFed: forall i in descendants(Input): exists f in descendants(Flow): f->dst == i`:
+
+```lean
+theorem InputsFed_without_Flow (checked : Compound) [...] (rule : InputsFed checked)
+    (i : Input) (_h0 : i ∈ inputs) (_removed : Flow) :
+    (¬ ∃ f ∈ flows, f ≠ _removed ∧ f.dst is i) ↔
+      (_removed.dst is i) ∧ ∀ f ∈ flows, f.dst is i → f = _removed :=
+  WebGMELean.without_one (rule i _h0) _removed
+```
+
+`checked` is a variable, so the theorem names no model and its check does not grow with one. The proof
+applies a theorem of the library, and Lean checks it like any other: a wrong statement or proof is
+refused, never reported as proved. The theorems are in their own file, `General.lean`, apart from the
+verdict. They are checked again only when the constraints or the library change, and reported with a
+sentence in plain English, also in `evidence.json` under `general`. That sentence comes from a
+template. Lean does not check that it says the same as the theorem.
+
+Limits:
+- The theorem starts from the rule. It says nothing about a model that breaks the rule, except for
+  `X_means`, which holds in both directions when the rule is a plain `forall ...: supported(...)`.
+- "Taken away" means left out of the list of P. What else a deletion in WebGME does is not stated.
+- `X_one_P` assumes that the list of P has no repetition.
 
 ## Checking constraints only
 

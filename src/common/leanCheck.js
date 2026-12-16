@@ -1617,6 +1617,231 @@
         return chunks.join('\n');
     }
 
+    /**
+     * What a constraint amounts to, for every model of the metamodel: theorems about `checked`, which
+     * stands for any node of the scope concept. The constraint is taken apart down to parts of a known
+     * shape, and each part gets the theorem that the Lean library proves for that shape:
+     *
+     *   exists p in P: ...          which item is left without a p when one p is removed
+     *   supported(...)              nothing at or below is unsupported, and nothing runs in a circle
+     *   one p in P: ...             there is such a p, and any two are the same
+     *   unique(collection, attr)    two elements with the same value are the same
+     *
+     * `forall`, `where`, `implies`, `and` and `or` around them are followed. A part of any other shape
+     * gets none. Lean checks each proof, so a mistake here cannot give a false theorem.
+     */
+    function generalTheorems(constraint, types, scopeType) {
+        var rule = leanIdent(constraint.name);
+        var known = containedInstanceBinders(types, scopeType, [constraint]);
+        var params = '(checked : ' + leanIdent(scopeType) + ')' + (known ? ' ' + known : '');
+        var found = [];
+
+        // `at`: binders so far, the proof of this part from `rule`, and the innermost item.
+        function walk(expr, at) {
+            var domain;
+            var next;
+            var inner;
+            if (expr.k === 'quant' && expr.q === 'forall') {
+                domain = quantDomain(expr, types, scopeType, 'checked', at.env);
+                next = {model: 'checked', vars: Object.create(at.env.vars)};
+                next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+                inner = at.binders.length;
+                walk(expr.body, {
+                    env: next,
+                    binders: at.binders.concat(
+                        '(' + leanIdent(expr.variable) + ' : ' + leanIdent(domain.elementType) + ')',
+                        '(_h' + inner + ' : ' + leanIdent(expr.variable) + ' ∈ ' + domain.list + ')',
+                        expr.condition ? '(_c' + inner + ' : ' + translateProp(expr.condition, next, types, scopeType) + ')' : []
+                    ),
+                    proof: at.proof + ' ' + leanIdent(expr.variable) + ' _h' + inner + (expr.condition ? ' _c' + inner : ''),
+                    item: domain.elementType,
+                    split: at.split
+                });
+            } else if (expr.k === 'bin' && expr.op === 'implies') {
+                inner = at.binders.length;
+                walk(expr.right, Object.assign({}, at, {
+                    binders: at.binders.concat('(_c' + inner + ' : ' + translateProp(expr.left, at.env, types, scopeType) + ')'),
+                    proof: at.proof + ' _c' + inner
+                }));
+            } else if (expr.k === 'bin' && expr.op === 'and') {
+                walk(expr.left, Object.assign({}, at, {proof: '(' + at.proof + ').1', split: true}));
+                walk(expr.right, Object.assign({}, at, {proof: '(' + at.proof + ').2', split: true}));
+            } else if ((expr.k === 'bin' && expr.op === 'or') || (expr.k === 'quant' && expr.q === 'exists')) {
+                linked(expr, at);
+            } else if (expr.k === 'quant' && expr.q === 'one') {
+                exactlyOne(expr, at);
+            } else if (expr.k === 'call' && expr.name === 'supported') {
+                supported(expr, at);
+            } else if (expr.k === 'call' && expr.name === 'unique') {
+                unique(expr, at);
+            }
+        }
+
+        function add(ending, lines, meaning) {
+            var name = leanFix.derivedIdent('', constraint.name, '_', ending);
+            var count = found.filter(function (item) { return item.ending === ending; }).length;
+            found.push({
+                ending: ending,
+                constraint: constraint.name,
+                name: count ? leanFix.derivedIdent('', constraint.name, '_', ending + '_' + (count + 1)) : name,
+                meaning: meaning,
+                lines: lines
+            });
+        }
+
+        // The variable of `exists` or `one`, its list, and what is said about it.
+        function bound(expr, at) {
+            var domain = quantDomain(expr, types, scopeType, 'checked', at.env);
+            var next = {model: 'checked', vars: Object.create(at.env.vars)};
+            var body;
+            next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            body = translateProp(expr.body, next, types, scopeType);
+            if (expr.condition) {
+                body = '(' + translateProp(expr.condition, next, types, scopeType) + ' ∧ ' + body + ')';
+            }
+            return {variable: leanIdent(expr.variable), concept: domain.elementType, list: domain.list, body: body};
+        }
+
+        function linked(expr, at) {
+            var options = [];
+            (function split(part, reach) {
+                if (part.k === 'bin' && part.op === 'or') {
+                    split(part.left, reach.concat('left'));
+                    split(part.right, reach.concat('right'));
+                } else {
+                    options.push({expr: part, reach: reach});
+                }
+            }(expr, []));
+            options.forEach(function (option, index) {
+                var p;
+                var others;
+                var P;
+                var only;
+                var left;
+                if (option.expr.k !== 'quant' || option.expr.q !== 'exists') {
+                    return;
+                }
+                p = bound(option.expr, at);
+                P = '(fun ' + p.variable + ' : ' + leanIdent(p.concept) + ' => ' + p.body + ')';
+                others = options.filter(function (_other, i) { return i !== index; }).map(function (other) {
+                    return translateProp(other.expr, at.env, types, scopeType);
+                });
+                left = '(∃ ' + p.variable + ' ∈ ' + p.list + ', ' + p.variable + ' ≠ _removed ∧ ' + p.body + ')';
+                only = '(' + P + ' _removed ∧ ∀ ' + p.variable + ' ∈ ' + p.list + ', ' + p.body + ' → ' +
+                    p.variable + ' = _removed)';
+                add('without_' + p.concept, [
+                    params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' (_removed : ' + leanIdent(p.concept) + ') :',
+                    '    (¬ ' + (others.length ? '(' + left + ' ∨ (' + others.join(' ∨ ') + '))' : left) + ') ↔',
+                    '      ' + only + (others.length ? ' ∧ ¬ (' + others.join(' ∨ ') + ')' : '') + ' :=',
+                    '  WebGMELean.' + (others.length
+                        ? 'without_one_or (P := ' + P + ') ' + reorder(expr, at.proof, index)
+                        : 'without_one (P := ' + P + ') (' + at.proof + ')') + ' _removed'
+                ], 'While this rule holds, taking away one ' + p.concept + ' breaks it for ' + (at.item
+                    ? 'exactly the ' + at.item + ' elements that depend on that ' + p.concept + ' alone.'
+                    : 'the model exactly when nothing else satisfies it.'));
+            });
+
+            // Brings the option with this index to the front: A ∨ B ∨ C becomes B ∨ (A ∨ C).
+            function reorder(tree, proof, index) {
+                var leaf = 0;
+                function inject(i) {
+                    var rest = options.length - 1;
+                    var place = i < index ? i : i - 1;
+                    var term = '_o';
+                    var k;
+                    if (i === index) {
+                        return '(Or.inl _o)';
+                    }
+                    if (place < rest - 1) {
+                        term = '(Or.inl ' + term + ')';
+                    }
+                    for (k = 0; k < place; k += 1) {
+                        term = '(Or.inr ' + term + ')';
+                    }
+                    return '(Or.inr ' + term + ')';
+                }
+                function cases(part, term) {
+                    if (part.k === 'bin' && part.op === 'or') {
+                        return '(Or.elim (' + term + ') (fun _o => ' + cases(part.left, '_o') + ') (fun _o => ' +
+                            cases(part.right, '_o') + '))';
+                    }
+                    leaf += 1;
+                    return inject(leaf - 1);
+                }
+                return cases(tree, proof);
+            }
+        }
+
+        function exactlyOne(expr, at) {
+            var p = bound(expr, at);
+            var P = '(fun ' + p.variable + ' : ' + leanIdent(p.concept) + ' => ' + p.body + ')';
+            add('one_' + p.concept, [
+                params + ' (rule : ' + rule + ' checked)' + spaced(at.binders),
+                '    (_distinct : List.Nodup ' + p.list + ') :',
+                '    (∃ ' + p.variable + ' ∈ ' + p.list + ', ' + p.body + ') ∧',
+                '      ∀ _p ∈ ' + p.list + ', ∀ _q ∈ ' + p.list + ', ' + P + ' _p → ' + P + ' _q → _p = _q :=',
+                '  (WebGMELean.exactlyOne_iff _distinct).mp (' + at.proof + ')'
+            ], 'While this rule holds, ' + (at.item ? 'every ' + at.item : 'the model') + ' has a matching ' + p.concept +
+                ' and never a second one (given a list that names no ' + p.concept + ' twice).');
+        }
+
+        function supported(expr, at) {
+            var parts = supportArgs(expr);
+            var argument = '(' + supportName(parts) + ' checked)';
+            var item = '(_numberOf ' + leanIdent(scopeType) + ' (' + translateExpr(parts.item, at.env, types, scopeType) + ')._id)';
+            var means = '((' + argument + '.Developed ' + item + ' ∧ ∀ _y, ' + argument + '.Reaches ' + item + ' _y → ' +
+                argument + '.Developed _y) ∧\n      (¬ ' + argument + '.Reaches ' + item + ' ' + item + ' ∧ ∀ _y, ' + argument +
+                '.Reaches ' + item + ' _y → ¬ ' + argument + '.Reaches _y _y))';
+            var names = at.binders.map(function (binder) { return binder.slice(1).split(' : ')[0]; }).join(' ');
+            var text = (at.item ? 'for every ' + at.item + ', ' : '') + 'all ' + parts.connection +
+                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.';
+            if (at.split) {
+                add('means', [
+                    params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
+                    '    ' + means + ' :=',
+                    '  WebGMELean.Argument.supported_iff.mp (' + at.proof + ')'
+                ], 'While this rule holds, ' + text);
+                return;
+            }
+            // In both directions, so a rule that fails is a fact about the model too.
+            add('means', [
+                params + ' :',
+                '    ' + rule + ' checked ↔ ' + (at.binders.length ? '∀ ' + at.binders.join(' ') + ',' : ''),
+                '      ' + means + ' :=',
+                names ? '  ⟨fun rule ' + names + ' => WebGMELean.Argument.supported_iff.mp (' + at.proof + '),' :
+                    '  ⟨fun rule => WebGMELean.Argument.supported_iff.mp rule,',
+                '    fun _all' + (names ? ' ' + names : '') + ' => WebGMELean.Argument.supported_iff.mpr (_all' +
+                    (names ? ' ' + names : '') + ')⟩'
+            ], 'This rule holds exactly when, ' + text);
+        }
+
+        function unique(expr, at) {
+            var list = translateExpr(expr.args[0], at.env, types, scopeType);
+            var attribute = expr.args[1].name || expr.args[1].v;
+            add('identifies', [
+                params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
+                '    ∀ _x ∈ ' + list + ', ∀ _y ∈ ' + list + ',',
+                '      _x.' + leanIdent(attribute) + ' = _y.' + leanIdent(attribute) + ' → _x = _y :=',
+                '  WebGMELean.same_value_same_item (' + at.proof + ')'
+            ], 'While this rule holds, two ' + collectionElementType(expr.args[0], types, scopeType) + ' elements with the same ' + attribute +
+                ' are one and the same.');
+        }
+
+        function spaced(binders) {
+            return binders.length ? ' ' + binders.join(' ') : '';
+        }
+
+        walk(constraint.body, {env: {model: 'checked', vars: {}}, binders: [], proof: 'rule', item: null, split: false});
+        return found.map(function (item) {
+            return {
+                constraint: item.constraint,
+                name: item.name,
+                meaning: item.meaning,
+                source: '/-- ' + item.meaning + ' -/\ntheorem ' + item.name + ' ' + item.lines.join('\n')
+            };
+        });
+    }
+
     function buildProgram(options) {
         var domainSource = String(options && options.domainSource || '');
         var scopeType = options && options.scopeType || '';
@@ -1642,6 +1867,7 @@
         var below = [];
         var library;
         var libraryImport;
+        var general = [];
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -1726,6 +1952,7 @@
                         leanString(constraint.name) + ' :: (' + ids + ')))');
                 });
                 theorems.push('');
+                general = general.concat(generalTheorems(constraint, types, scopeType));
             });
             if (!options.constraintsOnly) {
                 metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
@@ -1760,6 +1987,13 @@
                 'namespace ' + namespace + '\n\n' +
                 modelBody.concat(theorems).join('\n') +
                 '\nend ' + namespace + '\n',
+            // What the constraints amount to for every model. Names no model: changes with the constraint text.
+            general: general,
+            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport ' +
+                constraintsImport + '\n\nnamespace ' + namespace + '\n\n' +
+                general.map(function (item) { return item.source; }).join('\n\n') + '\n\n' +
+                general.map(function (item) { return '#print axioms ' + item.name; }).join('\n') +
+                '\n\nend ' + namespace + '\n' : '',
             // Single-file form kept for artifacts and tests that do not use Lake modules.
             source: libraryImport + domainSource.replace(/\s*$/, '') + '\n\n' +
                 monolithic.join('\n') + '\nend ' + namespace + '\n'
@@ -2229,7 +2463,26 @@
         };
     }
 
+    /**
+     * Which of the theorems for every model Lean proved. Each is followed by `#print axioms`, which
+     * answers only for a theorem that exists and names `sorryAx` when its proof was not accepted.
+     */
+    function generalResults(program, log) {
+        return (program.general || []).map(function (item) {
+            var said = String(log || '').split('\n').filter(function (line) {
+                return line.indexOf('\'' + program.namespace + '.' + item.name + '\' ') !== -1;
+            }).join(' ');
+            return {
+                constraint: item.constraint,
+                name: item.name,
+                meaning: item.meaning,
+                status: said && said.indexOf('sorryAx') === -1 ? 'proved' : 'unknown'
+            };
+        });
+    }
+
     return {
+        generalResults: generalResults,
         theoremResults: theoremResults,
         buildProgram: buildProgram,
         metamodelNodes: metamodelNodes,

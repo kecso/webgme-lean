@@ -100,6 +100,55 @@ theorem of_or {Other : Type} {others : List Other} {covers' : Item → Other →
 
 end Covered
 
+/-! ## For one item
+
+The same for a single item, as the theorems that webgme-lean generates for a rule need it: `P p` says
+that p covers the item, and `Others` that something of another kind does. -/
+
+/-- Without `q`, nothing covers the item exactly when `q` is its only cover. -/
+theorem without_one {providers : List Provider} {P : Provider → Prop} (covered : ∃ p ∈ providers, P p)
+    (q : Provider) :
+    (¬ ∃ p ∈ providers, p ≠ q ∧ P p) ↔ P q ∧ ∀ p ∈ providers, P p → p = q :=
+  Covered.without_iff (items := [()]) (covers := fun _ => P) (fun _ _ => covered) q
+    (List.mem_singleton.mpr rfl)
+
+/-- The same when the item may also be covered in other ways. -/
+theorem without_one_or {providers : List Provider} {P : Provider → Prop} {Others : Prop}
+    (covered : (∃ p ∈ providers, P p) ∨ Others) (q : Provider) :
+    (¬ ((∃ p ∈ providers, p ≠ q ∧ P p) ∨ Others)) ↔
+      (P q ∧ ∀ p ∈ providers, P p → p = q) ∧ ¬ Others := by
+  constructor
+  · intro none_left
+    have no_others : ¬ Others := fun others => none_left (Or.inr others)
+    have by_provider := covered.resolve_right no_others
+    exact ⟨(without_one by_provider q).mp fun other => none_left (Or.inl other), no_others⟩
+  · intro ⟨only, no_others⟩ still
+    cases still with
+    | inl other => exact (without_one ⟨other.choose, other.choose_spec.1, other.choose_spec.2.2⟩ q).mpr only other
+    | inr others => exact no_others others
+
+/-! ## No repeated value -/
+
+/-- **A value that is never repeated identifies the item that has it.** -/
+theorem same_value_same_item {Value : Type} {items : List Item} {value : Item → Value} :
+    (items.map value).Nodup → ∀ x ∈ items, ∀ y ∈ items, value x = value y → x = y := by
+  induction items with
+  | nil => intro _ x x_in; cases x_in
+  | cons first rest known =>
+    intro distinct x x_in y y_in same
+    have ⟨first_new, rest_distinct⟩ := List.pairwise_cons.mp distinct
+    have differs : ∀ z ∈ rest, value first ≠ value z := fun z z_in =>
+      first_new _ (List.mem_map_of_mem value z_in)
+    cases List.mem_cons.mp x_in with
+    | inl x_first =>
+      cases List.mem_cons.mp y_in with
+      | inl y_first => rw [x_first, y_first]
+      | inr y_rest => rw [x_first] at same; exact absurd same (differs y y_rest)
+    | inr x_rest =>
+      cases List.mem_cons.mp y_in with
+      | inl y_first => rw [y_first] at same; exact absurd same.symm (differs x x_rest)
+      | inr y_rest => exact known rest_distinct x x_rest y y_rest same
+
 /-! ## Exactly one -/
 
 /-- `one x in T: P x`: exactly one entry of the list satisfies P. -/

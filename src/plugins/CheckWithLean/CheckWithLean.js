@@ -268,6 +268,44 @@ define([
     }
 
     /**
+     * Check the theorems that hold for every model. They depend on the constraints and the library, not
+     * on the model, so Lean runs again only when one of those changed. They are no part of the verdict.
+     */
+    function runGeneral(program, leanDir) {
+        var generatedDir = path.join(leanDir, 'Generated');
+        var storedPath = path.join(generatedDir, 'general.json');
+        var generalPath = path.join(generatedDir, 'General.lean');
+        var key;
+        var stored = null;
+        if (!program.generalModule) {
+            return Promise.resolve([]);
+        }
+        key = sha256([program.domainModule, program.constraintsModule, program.generalModule].concat(
+            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean'].map(function (file) {
+                return fs.readFileSync(path.join(leanDir, file), 'utf8');
+            })).join('\n'));
+        try {
+            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
+        } catch (err) {
+            stored = null;
+        }
+        if (stored && stored.key === key) {
+            return Promise.resolve(stored.results);
+        }
+        writeIfChanged(generalPath, program.generalModule);
+        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument'], leanDir).then(function () {
+            return runCommand(['lake', 'env', 'lean', generalPath], leanDir);
+        }).then(function (lean) {
+            var results = leanCheck.generalResults(program, lean.stdout);
+            // A time limit is not an answer to keep.
+            if (lean.code === 0 || lean.code === 1) {
+                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
+            }
+            return results;
+        });
+    }
+
+    /**
      * Run one check at a time in a Lean project. The generated modules are shared files, so without
      * this a second check could replace them while Lean reads them, and a result would be recorded
      * for the wrong model.
@@ -650,6 +688,9 @@ define([
                 if (program && program.modelModule) {
                     files['Check.lean'] = program.modelModule;
                 }
+                if (program && program.generalModule) {
+                    files['General.lean'] = program.generalModule;
+                }
                 (program && program.library || []).forEach(function (file) {
                     files[path.basename(file)] = fs.readFileSync(path.join(leanDir, file), 'utf8');
                 });
@@ -730,6 +771,7 @@ define([
                     status: results.status,
                     error: results.error,
                     theorems: results.theorems,
+                    general: lean.general,
                     startedAt: startedAt.toISOString(),
                     seconds: (Date.now() - startedAt.getTime()) / 1000
                 };
@@ -737,7 +779,12 @@ define([
 
             withLock(leanDir, function () {
                 startedAt = new Date();
-                return runIncrementalCheck(program, leanDir);
+                return runIncrementalCheck(program, leanDir).then(function (lean) {
+                    // Without built constraints there is nothing to state the theorems about.
+                    return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
+                        return Object.assign(lean, {general: general});
+                    });
+                });
             }).then(function (lean) {
                 var output = (lean.stderr || '') + '\n' + (lean.stdout || '');
                 var evidence = evidenceOf(lean, output);
@@ -769,6 +816,13 @@ define([
                             self.createMessage(self.activeNode, failure.detail, 'error');
                         });
                     }
+                    lean.general.forEach(function (item) {
+                        self.createMessage(self.activeNode, item.status === 'proved'
+                            ? item.constraint + ', for every model: ' + item.meaning
+                            : 'Lean did not accept ' + item.name + ', a theorem generated for every model. This is a ' +
+                                'generator error. The result for this model stands.',
+                        item.status === 'proved' ? 'info' : 'warning');
+                    });
                     self.logger.info('Lean exited ' + lean.code + ' (' +
                         (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                             ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');

@@ -119,6 +119,9 @@ async function drawDetail() {
         el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Download the Lean files'),
         el('h3', {}, 'Constraints: ' + proved(of('constraint')) + ' of ' + of('constraint').length + ' proved'),
         ...of('constraint').map(theoremRow),
+        ...((proof.general || []).length ? [el('h3', {}, 'What these constraints mean, for every model'),
+            ...proof.general.map(item => el('div', {}, el('div', {class: item.status},
+                (item.status === 'proved' ? '✓ ' : '? ') + item.name), item.meaning))] : []),
         el('h3', {}, proof.constraintsOnly ? 'Metamodel rules: not part of this check' :
             'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' proved'),
         ...metaFailures(proof.theorems),
