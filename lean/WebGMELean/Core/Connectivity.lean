@@ -1,10 +1,3 @@
-/-!
-# Connectivity Constraints for Model Verification
-
-This module provides predicates for reasoning about node connectivity,
-including pointer relationships, containment, and structural patterns.
--/
-
 import WebGMELean.Core.Model
 import WebGMELean.Core.Graph
 
@@ -130,3 +123,10 @@ def pathExists (m : Model) (start : NodeId) (ptrNames : List String) (target : N
   go start ptrNames
 
 end WebGMELean.Connectivity
+
+/-!
+# Connectivity Constraints for Model Verification
+
+This module provides predicates for reasoning about node connectivity,
+including pointer relationships, containment, and structural patterns.
+-/

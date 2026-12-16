@@ -1,0 +1,31 @@
+:root { color-scheme: light; --line: #d9dee3; --quiet: #5b6670; --good: #17693a; --bad: #a3231f; --wait: #7a5200; --accent: #1f5f99; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 system-ui, sans-serif; color: #1c2329; background: #fff; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 4px; }
+h3 { font-size: 13px; margin: 20px 0 6px; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+section { overflow: auto; }
+#detail { border-left: 1px solid var(--line); padding: 14px 18px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+#history td:first-child, #history th:first-child { padding-left: 16px; }
+th { position: sticky; top: 0; background: #f5f7f9; font-weight: 600; }
+td { overflow-wrap: anywhere; }
+.quiet { color: var(--quiet); font-size: 12px; }
+code { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+button { font: inherit; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; cursor: pointer; color: inherit; white-space: nowrap; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.passed, .proved { color: var(--good); }
+.failed, .error { color: var(--bad); }
+.queued, .checking { color: var(--wait); }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 10px 0; }
+dt { color: var(--quiet); } dd { margin: 0; }
+pre { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; background: #f5f7f9; padding: 8px 10px; margin: 6px 0 0; }
+a { color: var(--accent); }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; overflow: auto; } section { overflow: visible; } #detail { border-left: 0; } th { position: static; } }
+ul { margin: 2px 0 8px; padding-left: 20px; }
+.rule { padding: 6px 0; border-bottom: 1px solid var(--line); }

@@ -78,7 +78,7 @@ theorem EveryRequirementHasId_holds : EveryRequirementHasId checkedModel := by d
 The theorem's statement is the constraint as a reader would state it, so nothing else needs to be
 trusted about the check: `decide` evaluates the `Decidable` instance, and Lean's kernel checks the
 resulting proof. When the constraint does not hold, Lean reports
-`tactic 'decide' proved that the proposition EveryRequirementHasId checkedModel is false`.
+``Tactic `decide` proved that the proposition EveryRequirementHasId checkedModel is false``.
 
 The translation:
 
@@ -128,8 +128,8 @@ def _root : Nat := 0
 def _depth : Nat := 3               -- levels below the root, plus one
 
 theorem _kids_faithful : ∀ i ∈ List.range 73,
-    ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide
-theorem _descendants_complete : _layer _kids _depth _root = [] := by decide
+    ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide +kernel
+theorem _descendants_complete : _layer _kids _depth _root = [] := by decide +kernel
 
 instance : _Descendants Requirements_Model Requirement where
   descendants scope := if scope._id = checkedModel._id then
@@ -142,6 +142,138 @@ after `_depth` levels, and `_descendants_complete` proves that no node sits at t
 node below the scope is left out of a `forall`. If either fails, the diagnosis reports a
 generator error, not a model error.
 
+### Support
+
+`supported(g, SupportedBy, Solution, SupportRef->Ref)` is stated with the library module
+`WebGMELean.Argument`, which is written and proved once, for every model:
+
+```lean
+inductive Supported : Nat → Prop where
+  | intro : a.Developed x → (∀ y, (x, y) ∈ a.arrows → Supported y) → Supported x
+
+theorem within_iff_supported : a.within a.enough x = true ↔ a.Supported x
+theorem supported_iff : a.Supported x ↔
+    (a.Developed x ∧ ∀ y, a.Reaches x y → a.Developed y) ∧
+    (¬ a.Reaches x x ∧ ∀ y, a.Reaches x y → ¬ a.Reaches y y)
+```
+
+`within` is the procedure `decide` runs. The first theorem says it is right in both directions, so a
+failed check is a fact about the model. The second says what a supported claim amounts to: nothing at
+or below it is undeveloped, and nothing at or below it is on a circle.
+
+The generated part turns the model into an `Argument`: one arrow per connection (`src` to `dst`) and
+per reference, between node numbers. `_number_faithful_*` proves that every node is found under its
+own number. An arrow whose end is missing or outside the scope leads to a number no node has, so the
+claim it starts from is not supported. An arrow without a start is left out, as it supports nothing.
+
+### Coverage
+
+| Dialect | Lean |
+| --- | --- |
+| `descendants(T, m)`: every `T` below node `m` | `(_Below.below Scope (node := T) m._id)` |
+| `one x in T: body` | `WebGMELean.ExactlyOne list fun x => body` |
+| `x in y[Set]` where the set may hold several concepts | `x._id ∈ (y.Set.map fun e => e._id)` |
+
+`forall a in A: exists p in P: ...` is `WebGMELean.Covered` as it stands, so the theorems in
+`WebGMELean.Coverage` apply to it for every model:
+
+```lean
+theorem Covered.without_iff (covered : Covered items providers covers) (q) (a_in : a ∈ items) :
+    (¬ ∃ p ∈ providers, p ≠ q ∧ covers a p) ↔ OnlyCover providers covers q a
+```
+
+Removing a provider leaves uncovered exactly what it alone covers. `Covered.of_or` does the same for a
+rule with providers of two concepts. A constraint is a definition over any `checked` value of the scope
+concept, so a consequence can be stated and proved for all of them, without a model. The common ones are
+generated ([below](#for-every-model)). For others, see `theorems/coverage.lean` in nfm2027-bluerov.
+
+## For every model
+
+`X_holds : X checkedModel` is about one model. For each part of a constraint that has one of these
+shapes, a second theorem is generated that is about every model of the metamodel:
+
+| Part of the constraint | Theorem | What it says |
+| --- | --- | --- |
+| `exists p in P: ...`, also as one side of `or` | `X_without_P` | If one P is taken away, the items left with nothing are exactly those that it alone served |
+| `supported(...)` | `X_means` | The rule holds exactly when every chain of support ends in evidence and none is a circle |
+| `one p in P: ...` | `X_one_P` | There is such a P, and any two are the same |
+| `unique(c, attr)` | `X_identifies` | Elements with the same value are the same element |
+
+`forall`, `where`, `implies` and `and` around such a part are followed. Any other part, such as
+`g.Id != ""`, gets no theorem: it already says all there is to say. For the rule
+`InputsFed: forall i in descendants(Input): exists f in descendants(Flow): f->dst == i`:
+
+```lean
+theorem InputsFed_without_Flow (checked : Compound) [...] (rule : InputsFed checked)
+    (i : Input) (_h0 : i ∈ inputs) (_removed : Flow) :
+    (¬ ∃ f ∈ flows, f ≠ _removed ∧ f.dst is i) ↔
+      (_removed.dst is i) ∧ ∀ f ∈ flows, f.dst is i → f = _removed :=
+  WebGMELean.without_one (rule i _h0) _removed
+```
+
+`checked` is a variable, so the theorem names no model and its check does not grow with one. The proof
+applies a theorem of the library, and Lean checks it like any other: a wrong statement or proof is
+refused, never reported as proved. The theorems are in their own file, `General.lean`, apart from the
+verdict. They are checked again only when the constraints or the library change, and reported with a
+sentence in plain English, also in `evidence.json` under `general`. That sentence comes from a
+template. Lean does not check that it says the same as the theorem.
+
+Limits:
+- The theorem starts from the rule. It says nothing about a model that breaks the rule, except for
+  `X_means`, which holds in both directions when the rule is a plain `forall ...: supported(...)`.
+- "Taken away" means left out of the list of P. What else a deletion in WebGME does is not stated.
+- `X_one_P` assumes that the list of P has no repetition.
+
+## Checking constraints only
+
+With CheckWithLean's `constraintsOnly`, Lean gets only the nodes the constraints can read: every node of
+a concept they name, whatever those point at or hold in sets (and so on), and the nodes they all sit in.
+META rules are not stated, since they are about every node. This makes large scopes feasible: for the
+BlueROV modeling view, 112 of 3,681 nodes. It also means that an edit elsewhere leaves the Lean input
+unchanged, so an earlier result is reused.
+
+What is left out is chosen by the generator, and Lean does not check that choice. It is part of what is
+trusted, like the node values themselves. Rules that read `.children` are refused in this mode.
+
+## What a result says
+
+"Failed" alone does not say what is at fault, so each rule gets one of four labels (`src/common/verdicts.js`),
+the same in the Constraint Manager and on the evidence page:
+
+| Label | What happened | What to look at |
+| --- | --- | --- |
+| Holds | Lean proved the check theorem, `X checkedModel` | |
+| Broken at *n* elements | Lean worked the rule out as false for this model | the model |
+| Not a valid rule | the rule cannot be put into Lean, or Lean refuses it; the other rules are then not checked | the rule |
+| No verdict | Lean did not settle it, or did not finish | the size of the model, or the rule's form |
+
+Under each rule stands what it means for every model ([above](#for-every-model)). If Lean does not accept such a
+generated theorem, that is a **tool error**, and the result for this model stands.
+
+A *constraint* is the rule that a person writes. The *check theorem* (this model satisfies it) and the *general
+theorem* (what it amounts to in any model) are both generated from it, so they have no place of their own to keep
+up to date. The run record holds the same per rule in `results.json`.
+
+## When Lean cannot settle a constraint
+
+`decide` either proves a constraint, or reports that it "proved that the proposition is false", or
+stops for another reason, such as its recursion limit. Only the second means that the model breaks
+the constraint. The third is reported as "Lean could not settle …", and is never recorded as a
+verdict.
+
 ## Where to write constraints
 
 Definitions that come from the metamodel are fixed. Definitions you add go in the highlighted area, after those definitions and before `end Namespace`.
+
+## Changing the version of Lean
+
+`lean/lean-toolchain` names it. The tests do not see everything, so compare the verdicts on a large real model
+before and after. Moving from 4.12.0 to 4.37.0 (December 2026), all tests passed while a check of 1,434 nodes went wrong in two ways:
+
+- Lean stops after 100 errors by default, and a check expects one error per broken rule. The check now runs with
+  `-DmaxErrors=0`, and a log that shows such a stop gives no verdict.
+- The default work limit (`maxHeartbeats`) ended the largest constraint without a verdict. It is off in `Check.lean`; the run has
+  its own time limit.
+
+Lean also names some errors now, as in `error(lean.invalidField):`, and `leanErrors` reads both forms. Constraint theorems still use no
+axioms. The META rule theorems, which used none under 4.12.0, now list Lean's three standard axioms, because of how the new version compiles `match`.

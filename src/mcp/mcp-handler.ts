@@ -7,7 +7,7 @@
  * - Express middleware (for WebGME router integration)
  */
 
-import { ConstraintMCPServer, MCPTool, MCPToolCall, MCPToolResult } from './constraint-mcp-server';
+import { CompileDraft, ConstraintMCPServer, CrossCheckDraft } from './constraint-mcp-server';
 import { DomainDSL } from '../generator/dsl-generator';
 import { Metamodel } from '../common/types';
 import { LLMProvider } from '../nl/nl-translator';
@@ -18,6 +18,14 @@ export interface MCPHandlerConfig {
   llmProvider?: LLMProvider;
   serverName?: string;
   version?: string;
+  /** Compiles a constraint with Lean; without it the tools say that nothing was compiled. */
+  compile?: CompileDraft;
+  /** Asks other models whether a constraint says what was asked for. */
+  crossCheck?: CrossCheckDraft;
+  /** Constraints the project already has, as context for a new one. */
+  existingConstraints?: string;
+  /** The concept that the constraints are about. */
+  rootType?: string;
 }
 
 export interface MCPRequest {
@@ -160,6 +168,11 @@ export function createMCPHandler(config: MCPHandlerConfig = {}) {
             });
           }
 
+          // A notification has no id and gets no answer, e.g. notifications/initialized.
+          if (request.id === undefined || request.id === null) {
+            return res.status(202).end();
+          }
+
           const response = await this.handleRequest(request);
           res.json(response);
         } catch (error) {
@@ -208,6 +221,7 @@ export function createStdioServer(config: MCPHandlerConfig = {}): void {
       
       try {
         const request = JSON.parse(line) as MCPRequest;
+        if (request.id === undefined || request.id === null) continue;
         const response = await handler.handleRequest(request);
         process.stdout.write(JSON.stringify(response) + '\n');
       } catch (error) {

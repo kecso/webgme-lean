@@ -1,10 +1,3 @@
-/-!
-# Attribute Reasoning for Model Verification
-
-This module provides operations for reasoning about attribute values,
-including comparisons, type coercions, and common predicates.
--/
-
 import WebGMELean.Core.Model
 
 namespace WebGMELean.Attr
@@ -69,7 +62,7 @@ def stringEquals (n : Node) (attrName : String) (expected : String) : Bool :=
 /-- Check string contains -/
 def stringContains (n : Node) (attrName : String) (substring : String) : Bool :=
   match getStringAttr n attrName with
-  | some s => s.containsSubstr substring
+  | some s => s.contains substring
   | none => false
 
 /-- Check string matches pattern (simple prefix/suffix) -/
@@ -138,3 +131,10 @@ def attributesEqual (n1 n2 : Node) (attrName : String) : Bool :=
   | _, _ => false
 
 end WebGMELean.Attr
+
+/-!
+# Attribute Reasoning for Model Verification
+
+This module provides operations for reasoning about attribute values,
+including comparisons, type coercions, and common predicates.
+-/

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof evidence</title>
+<link rel="stylesheet" href="evidence.css">
+</head>
+<body>
+<header>
+  <h1>Proof evidence</h1>
+  <label>Project <select id="project"></select></label>
+  <span id="notice" role="status"></span>
+</header>
+<main>
+  <section id="history" aria-label="Commits">
+    <table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="commits"></tbody>
+    </table>
+  </section>
+  <section id="detail" aria-label="Selected result"><p class="quiet">Choose a result to see its theorems.</p></section>
+</main>
+<script src="verdicts.js"></script>
+<script src="evidence.js"></script>
+</body>
+</html>

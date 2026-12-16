@@ -9,7 +9,7 @@
     "build": "tsc",
     "bundle": "node scripts/bundle-leanfix.js",
     "test": "npm run test:plugin && npm run test:unit",
-    "test:plugin": "mocha --recursive test/plugins test/common",
+    "test:plugin": "mocha --recursive test/plugins test/common test/evidence",
     "test:unit": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
@@ -48,7 +48,9 @@
   },
   "dependencies": {
     "chevrotain": "^11.0.3",
+    "express": "^4.22.1",
     "monaco-editor": "0.45.0",
+    "mongodb": "^7.0.0",
     "webgme": "2.50.0"
   },
   "engines": {

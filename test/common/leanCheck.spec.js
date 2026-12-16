@@ -157,7 +157,7 @@ function runLean(source) {
         proc.on('error', function (err) { resolve({code: 127, output: err.message}); });
         proc.on('close', function (code) {
             fs.unlinkSync(filePath);
-            resolve({code: code, output: stderr || stdout});
+            resolve({code: code, output: stderr + stdout});
         });
     });
 }
@@ -257,6 +257,25 @@ describe('leanCheck', function () {
         });
     });
 
+    it('does not take a check that Lean gave up on for a verdict', function () {
+        var program = programFor(2);
+        var line = program.source.split('\n').findIndex(function (entry) {
+            return entry.indexOf('theorem ExactlyOne_holds') === 0;
+        }) + 1;
+        var options = {
+            source: program.source,
+            log: '/tmp/fail.lean:' + line + ':61: error: maximum recursion depth has been reached\n',
+            text: text, nodes: box(2), rootId: '/box', ok: false, finished: true, exitCode: 1
+        };
+        var results = leanCheck.theoremResults(options);
+        assert.strictEqual(results.status, 'error');
+        assert.match(results.error, /could not settle ExactlyOne.*maximum recursion depth/);
+        assert.strictEqual(results.theorems.filter(function (item) {
+            return item.name === 'ExactlyOne_holds';
+        })[0].status, 'unknown');
+        assert.match(leanCheck.diagnoseRun(options).failures[0].detail, /could not settle ExactlyOne/);
+    });
+
     it('names the constraint that a Lean error points at', function () {
         var program = programFor(2);
         var line = program.source.split('\n').findIndex(function (entry) {
@@ -264,7 +283,8 @@ describe('leanCheck', function () {
         }) + 1;
         var diagnosis = leanCheck.diagnoseRun({
             source: program.source,
-            log: '/tmp/fail.lean:' + line + ':61: error: type mismatch\n  rfl\n',
+            log: '/tmp/fail.lean:' + line + ':61: error: tactic \'decide\' proved that the proposition\n' +
+                '  ExactlyOne checkedModel\nis false\n',
             text: text,
             nodes: box(2),
             rootId: '/box',
@@ -274,6 +294,55 @@ describe('leanCheck', function () {
         assert.strictEqual(diagnosis.failures[0].name, 'ExactlyOne');
         assert.match(diagnosis.failures[0].detail, /ExactlyOne does not hold/);
         assert.match(diagnosis.failures[0].detail, /count\(Item\) == 1/);
+    });
+
+    // Runs Lean on two items and reads the result of each constraint.
+    function checkTwo(constraintText) {
+        var program = programFor(2, constraintText);
+        assert.strictEqual(program.ok, true, program.error);
+        return runLean(program.source).then(function (run) {
+            var options = {
+                source: program.source, log: run.output, text: constraintText, nodes: box(2), rootId: '/box',
+                exitCode: run.code, finished: true, ok: run.code === 0
+            };
+            return {
+                diagnosis: leanCheck.diagnoseRun(options),
+                theorems: leanCheck.theoremResults(options).theorems.filter(function (theorem) {
+                    return theorem.kind === 'constraint';
+                })
+            };
+        });
+    }
+
+    it('names the elements that break a constraint', function () {
+        return checkTwo([
+            'constraintset DemoConstraints for Box',
+            'constraint NotItem1 [error]',
+            'forall i in Item: i.name != "item1"',
+            'constraint OnlyWhenItem0 [error]',
+            'forall i in Item where i.name == "item0": i.name == "x"',
+            'constraint Names [error]',
+            'unique(Item, name) and (forall i in Item: i.name != "")'
+        ].join('\n')).then(function (result) {
+            assert.deepStrictEqual(result.theorems.map(function (theorem) {
+                return [theorem.name, theorem.status, theorem.brokenBy];
+            }), [
+                ['NotItem1_holds', 'failed', [{id: '/item1', name: 'item1'}]],
+                ['OnlyWhenItem0_holds', 'failed', [{id: '/item0', name: 'item0'}]],
+                ['Names_holds', 'proved', undefined]
+            ]);
+            assert.match(result.diagnosis.failures[0].detail, /Broken by: item1 \(\/item1\)\.$/);
+            assert.strictEqual(/_offending/.test(result.theorems[0].message), false);
+        });
+    });
+
+    it('names no element when a constraint is about the model as a whole', function () {
+        return checkTwo('constraintset D for Box\nconstraint One [error]\nexists i in Item: i.name == "z"')
+            .then(function (result) {
+                assert.strictEqual(result.theorems[0].status, 'failed');
+                assert.deepStrictEqual(result.theorems[0].brokenBy, []);
+                assert.strictEqual(/Broken by/.test(result.diagnosis.failures[0].detail), false);
+            });
     });
 
     it('names a failed containment rule and lists a proved constraint', function () {
@@ -611,13 +680,71 @@ function buildModules(leanDir, program) {
 function checkModule(leanDir, program) {
     var checkPath = path.join(leanDir, 'Generated/Check.lean');
     fs.writeFileSync(checkPath, program.modelModule);
-    return runCommand(['lake', 'env', 'lean', checkPath], leanDir);
+    return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', checkPath], leanDir);
 }
 
 function oleanTimes(leanDir) {
-    var lib = path.join(leanDir, '.lake/build/lib/Generated');
+    var lib = path.join(leanDir, '.lake/build/lib/lean/Generated');
     return {
         domain: fs.statSync(path.join(lib, 'Domain.olean')).mtimeMs,
         constraints: fs.statSync(path.join(lib, 'Constraints.olean')).mtimeMs
     };
 }
+
+describe('theoremResults', function () {
+    var source = [
+        'def checkedModel : Box := {',
+        '}',
+        'theorem First_holds : First checkedModel := by decide',
+        'theorem Second_holds : Second checkedModel := by decide'
+    ].join('\n');
+    var text = 'constraintset S for Box\nconstraint First [error]\n1 == 1\nconstraint Second [error]\n1 == 2';
+
+    function results(log, exitCode, finished) {
+        return leanCheck.theoremResults({
+            source: source, text: text, log: log, exitCode: exitCode, finished: finished, nodes: [], rootId: '/1'
+        });
+    }
+
+    function statuses(result) {
+        return result.theorems.map(function (theorem) { return theorem.status; });
+    }
+
+    it('reports each theorem, also after a failed one', function () {
+        var result = results('/x/Check.lean:3:40: error: tactic \'decide\' proved it is false', 1, true);
+        assert.strictEqual(result.status, 'failed');
+        assert.deepStrictEqual(statuses(result), ['failed', 'proved']);
+        assert.strictEqual(result.theorems[1].statement, '1 == 2');
+    });
+
+    it('reports nothing as proved when a definition is broken', function () {
+        var result = results('/x/Check.lean:1:5: error: unknown identifier', 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.deepStrictEqual(statuses(result), ['unknown', 'unknown']);
+    });
+
+    it('sees the errors that Lean names, also next to a constraint that fails', function () {
+        var log = '/x/Check.lean:1:5: error(lean.invalidField): Invalid field `bar`\n' +
+            '/x/Check.lean:3:40: error: Tactic `decide` proved that the proposition\n  1 = 2\nis false';
+        var result = results(log, 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.deepStrictEqual(statuses(result).indexOf('proved'), -1);
+    });
+
+    it('reports nothing as proved when Lean stopped at its limit of errors', function () {
+        var log = '/x/Check.lean:3:40: error: Tactic `decide` proved that the proposition\n  1 = 2\nis false\n' +
+            '/x/Check.lean:3:41: error: maximum number of errors (100; from option `maxErrors`) reached, exiting';
+        var result = results(log, 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.strictEqual(statuses(result).indexOf('proved'), -1);
+    });
+
+    it('reports nothing as proved when Lean was stopped, or failed without a reason', function () {
+        assert.deepStrictEqual(statuses(results('', null, false)), ['unknown', 'unknown']);
+        assert.strictEqual(results('', 1, true).status, 'error');
+    });
+
+    it('reports a clean run as passed', function () {
+        assert.strictEqual(results('', 0, true).status, 'passed');
+    });
+});

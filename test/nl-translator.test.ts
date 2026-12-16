@@ -313,7 +313,7 @@ describe('translate repair', () => {
     });
     const result = await translator.translate('every state has a name');
     expect(calls.length).toBe(2);
-    expect(calls[1]).toContain('does not parse');
+    expect(calls[1]).toContain('is not accepted yet');
     expect(result.success).toBe(true);
     expect(result.constraint).toContain('forall s in State:');
     expect(result.validationErrors).toBeUndefined();
@@ -335,7 +335,7 @@ describe('translate repair', () => {
     expect(result.success).toBe(false);
     expect(result.constraint).toBeUndefined();
     expect(result.validationErrors).toEqual([
-      'That could not be written as a constraint. Try describing it another way.'
+      expect.stringMatching(/^That could not be written as a constraint\..*The last draft was refused: Expected/)
     ]);
   });
 });
@@ -358,7 +358,7 @@ describe('Domain Context', () => {
       expect(context.syntaxReference).toContain('forall');
       expect(context.syntaxReference).toContain('exists');
       expect(context.syntaxReference).toContain('implies');
-      expect(context.syntaxReference).toContain('not (exists trans in Transition:');
+      expect(context.syntaxReference).toContain('not (exists trans in descendants(Transition):');
       expect(context.syntaxReference).toContain('Do not write `not exists`');
     });
 

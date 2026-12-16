@@ -25,7 +25,7 @@ only the part that changed.
 | --- | --- | --- | --- | --- |
 | `domainModule` | `Generated/Domain.lean` | META types and META rules | | The META changes |
 | `constraintsModule` | `Generated/Constraints.lean` | Constraint propositions and their `Decidable` instances | `Generated.Domain` | The constraint text changes |
-| `modelModule` | `Generated/Check.lean` | Node values, `resolve`, `_Contained`, `theorem … := by decide` (constraints) and `… := rfl` (META rules) | `Generated.Constraints` | Every run |
+| `modelModule` | `Generated/Check.lean` | Node values, `resolve`, `_Contained`, `theorem … := by decide` (constraints and META rules) | `Generated.Constraints` | Every run |
 | `source` | `model.lean` in the run record | All of the above in one file | | Any of them changes |
 
 `CheckWithLean` writes the three files under `lean/Generated/`, each only when its text
@@ -51,14 +51,14 @@ project at a time. See [Several users](#several-users-future-work).
 Caching the domain does **not** remove the cost of:
 
 1. Elaborating tens of thousands of node `def`s in `Check.lean`
-2. Deciding each constraint theorem (`by decide`) and reducing each META rule theorem (`rfl`) over that instance
+2. Deciding each constraint and META rule theorem (`by decide`) over that instance
 
 Those steps grow with the instance. Domain reuse mainly helps when the META/constraint surface is large relative to a single edit, or when you re-check many models against one domain.
 
 ## Practical expectations
 
 - Small models (examples, hundreds of nodes): domain reuse is a modest win; total time is dominated by Lean startup and instance elaboration.
-- Large models (tens of thousands of objects): instance elaboration and `rfl` reduction dominate on the Lean path. For edit-time incrementality on large instances, use the Datalog architecture in [datalog-incrementality.md](./datalog-incrementality.md); keep Lean for audits and certificates.
+- Large models (tens of thousands of objects): instance elaboration and `decide` dominate on the Lean path. For edit-time incrementality on large instances, use the Datalog architecture in [datalog-incrementality.md](./datalog-incrementality.md); keep Lean for audits and certificates.
 - Unchanged model, META and constraints: the plugin still rechecks `Check.lean`.
 
 ## Several users (future work)

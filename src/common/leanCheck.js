@@ -226,7 +226,8 @@
             }
         }
         if (!hosts.length) {
-            throw new Error(typeName + ' is not contained in ' + scopeType + '.');
+            throw new Error(typeName + ' is not contained in ' + scopeType + ' directly. For every ' + typeName +
+                ' at any depth, write descendants(' + typeName + ').');
         }
         return hosts;
     }
@@ -243,7 +244,7 @@
         Object.keys(contained).forEach(function (childName) {
             if (childName !== typeName && isSubtype(types, childName, typeName)) {
                 parts.push('(((_Contained.children (child := ' + leanIdent(childName) + ') ' +
-                    modelName + ').map fun n => (n : ' + leanIdent(typeName) + ')))');
+                    modelName + ').map fun (n : ' + leanIdent(childName) + ') => (n : ' + leanIdent(typeName) + ')))');
             }
         });
         if (!contained[typeName]) {
@@ -260,7 +261,8 @@
             }
         }
         if (!parts.length) {
-            throw new Error(typeName + ' is not contained in ' + scopeType + '.');
+            throw new Error(typeName + ' is not contained in ' + scopeType + ' directly. For every ' + typeName +
+                ' at any depth, write descendants(' + typeName + ').');
         }
         if (parts.length === 1) {
             return parts[0];
@@ -270,12 +272,20 @@
 
     // Every node of `typeName` below the scope, at any depth. The model module supplies the
     // `_Descendants` instance; see emitDescendants.
-    function descendantsCollection(typeName, modelName) {
+    function descendantsCollection(typeName, modelName, below, env, scopeType) {
+        var bound = below && boundVar(env, below);
+        if (below && !bound) {
+            throw new Error('Unknown name "' + below + '" in descendants(' + typeName + ', ' + below + ').');
+        }
+        if (bound) {
+            return '(_Below.below ' + leanIdent(scopeType) + ' (node := ' + leanIdent(typeName) + ') ' +
+                bound.lean + '._id)';
+        }
         return '(_Descendants.descendants (node := ' + leanIdent(typeName) + ') ' + modelName + ')';
     }
 
     // The collection a quantifier ranges over, and the Lean type of its elements.
-    function quantDomain(expr, types, scopeType, modelName) {
+    function quantDomain(expr, types, scopeType, modelName, env) {
         var elementType = expr.domain;
         var contained;
         var chain;
@@ -284,7 +294,8 @@
             throw new Error('Unknown concept "' + expr.domain + '".');
         }
         if (expr.within === 'descendants') {
-            return {list: descendantsCollection(expr.domain, modelName), elementType: expr.domain};
+            return {list: descendantsCollection(expr.domain, modelName, expr.below, env, scopeType),
+                elementType: expr.domain};
         }
         contained = containedNames(types, scopeType);
         if (!contained[expr.domain]) {
@@ -302,13 +313,215 @@
     // The concept named by `descendants(T)`.
     function descendantsArg(expr) {
         var arg = expr.args && expr.args[0];
-        if (expr.args.length !== 1 || !arg || arg.k !== 'name') {
-            throw new Error('descendants takes one concept, as in descendants(Hazard).');
+        if (expr.args.length < 1 || expr.args.length > 2 || !arg || arg.k !== 'name' ||
+                (expr.args[1] && expr.args[1].k !== 'name')) {
+            throw new Error('descendants takes a concept and optionally a node to look below, as in ' +
+                'descendants(Hazard) or descendants(Hazard, m).');
         }
         return arg.name;
     }
 
-    // Concepts read through `descendants(...)`, in the order they first appear.
+    // The node a `descendants(T, m)` call looks below, or null for the scope.
+    function descendantsBelow(expr) {
+        return expr.args[1] ? expr.args[1].name : null;
+    }
+
+    /**
+     * The parts of `supported(x, Connection, Evidence)` or
+     * `supported(x, Connection, Evidence, Reference->pointer)`: x is supported by way of the
+     * Connections that start at it (their `src` and `dst`), down to Evidence. A Reference stands
+     * for the node its pointer names.
+     */
+    function supportArgs(expr) {
+        var args = expr.args || [];
+        var reference = args[3];
+        if (args.length < 3 || args.length > 4 || args[1].k !== 'name' || args[2].k !== 'name' ||
+                (reference && (reference.k !== 'ptr' || reference.expr.k !== 'name'))) {
+            throw new Error('supported takes a node, a connection concept and an evidence concept, and optionally ' +
+                'a reference, as in supported(g, SupportedBy, Solution, SupportRef->Ref).');
+        }
+        return {
+            item: args[0],
+            connection: args[1].name,
+            evidence: args[2].name,
+            reference: reference ? reference.expr.name : null,
+            pointer: reference ? reference.name : null,
+            concepts: [args[1].name, args[2].name].concat(reference ? [reference.expr.name] : [])
+        };
+    }
+
+    // The distinct arguments that the constraints' supported(...) calls talk about.
+    function supportCalls(constraints) {
+        var found = [];
+        function walk(expr) {
+            if (!expr || typeof expr !== 'object') {
+                return;
+            }
+            if (expr.k === 'call' && expr.name === 'supported') {
+                var parts = supportArgs(expr);
+                if (!found.some(function (other) { return supportName(other) === supportName(parts); })) {
+                    found.push(parts);
+                }
+            }
+            Object.keys(expr).forEach(function (key) {
+                if (expr[key] && typeof expr[key] === 'object') {
+                    walk(expr[key]);
+                }
+            });
+        }
+        (constraints || []).forEach(function (constraint) {
+            walk(constraint.body);
+        });
+        return found;
+    }
+
+    function supportName(parts) {
+        return leanFix.derivedIdent('_support', parts.concepts.concat(parts.pointer || []).join('_'));
+    }
+
+    // The argument as Lean reads it from the model: one arrow per connection and per reference.
+    function supportDef(parts, types, scopeType) {
+        function all(concept) {
+            if (!types[concept]) {
+                throw new Error('Unknown concept "' + concept + '".');
+            }
+            return descendantsCollection(concept, 'checked');
+        }
+        function hasPointer(concept, pointer) {
+            if (!inherited(types, concept, 'pointers').some(function (item) { return item.name === pointer; })) {
+                throw new Error(concept + ' has no pointer "' + pointer + '", which supported(...) follows.');
+            }
+        }
+        var connections = all(parts.connection);
+        var references = parts.reference && all(parts.reference);
+        hasPointer(parts.connection, 'src');
+        hasPointer(parts.connection, 'dst');
+        if (references) {
+            hasPointer(parts.reference, parts.pointer);
+        }
+        return [
+            '-- ' + parts.connection + ' arrows, ending in ' + parts.evidence +
+                (references ? '; a ' + parts.reference + ' stands for its ' + parts.pointer : '') + '.',
+            'def ' + supportName(parts) + ' (checked : ' + leanIdent(scopeType) + ') [_Numbered ' +
+                leanIdent(scopeType) + '] ' + parts.concepts.filter(function (name, index, list) {
+                return list.indexOf(name) === index;
+            }).map(function (name) {
+                return '[_Descendants ' + leanIdent(scopeType) + ' ' + leanIdent(name) + ']';
+            }).join(' ') + ' : WebGMELean.Argument where',
+            '  arrows :=',
+            '    (' + connections + '.filterMap fun c =>',
+            '      _arrow ' + leanIdent(scopeType) + ' (c._pointers.lookup "src") (c._pointers.lookup "dst"))' +
+                (references ? ' ++' : ''),
+            references ? '    (' + references + '.filterMap fun r =>' : null,
+            references ? '      _arrow ' + leanIdent(scopeType) + ' (some r._id) (r._pointers.lookup ' +
+                leanString(parts.pointer) + '))' : null,
+            '  evidence := ' + all(parts.evidence) + '.filterMap fun e => _Numbered.number ' +
+                leanIdent(scopeType) + ' e._id',
+            ''
+        ].filter(function (line) { return line !== null; });
+    }
+
+    function supportedProp(expr, env, types, scopeType) {
+        var parts = supportArgs(expr);
+        return '((' + supportName(parts) + ' ' + env.model + ').Supported (_numberOf ' + leanIdent(scopeType) + ' (' +
+            translateExpr(parts.item, env, types, scopeType) + ')._id))';
+    }
+
+    // Visits every expression in the constraints.
+    function eachExpr(constraints, visit) {
+        function walk(expr) {
+            if (!expr || typeof expr !== 'object') {
+                return;
+            }
+            if (expr.k) {
+                visit(expr);
+            }
+            Object.keys(expr).forEach(function (key) {
+                walk(expr[key]);
+            });
+        }
+        (constraints || []).forEach(function (constraint) {
+            walk(constraint.body);
+        });
+    }
+
+    // Concepts read through `descendants(T, m)`, in the order they first appear.
+    function belowTypes(constraints) {
+        var found = [];
+        eachExpr(constraints, function (expr) {
+            var name = expr.k === 'quant' && expr.below ? expr.domain :
+                expr.k === 'call' && expr.name === 'descendants' && descendantsBelow(expr) ? descendantsArg(expr) : null;
+            if (name && found.indexOf(name) === -1) {
+                found.push(name);
+            }
+        });
+        return found;
+    }
+
+    function usesOne(constraints) {
+        var found = false;
+        eachExpr(constraints, function (expr) {
+            found = found || (expr.k === 'quant' && expr.q === 'one');
+        });
+        return found;
+    }
+
+    /**
+     * The nodes a constraint set can read: every node of a concept it names, what those point at
+     * or hold in sets (and so on), and the nodes these sit in. A value read from a node that is
+     * kept is the same as in the whole model. Children that are left out are left out of the
+     * child lists too, so a constraint may not read those lists itself.
+     */
+    function readableNodes(nodes, rootId, constraints, types) {
+        var byId = {};
+        var parents = {};
+        var kept = {};
+        var named = {};
+        var queue = [rootId];
+        eachExpr(constraints, function (expr) {
+            [expr.k === 'quant' && expr.domain, expr.k === 'name' && expr.name].forEach(function (name) {
+                if (name && types[name]) {
+                    named[name] = true;
+                }
+            });
+            if ((expr.k === 'attr' && expr.name === 'children') || (expr.k === 'call' && expr.name === 'children')) {
+                throw new Error('A constraint that reads .children needs the whole model; ' +
+                    'turn off "Constraints only".');
+            }
+        });
+        nodes.forEach(function (node) {
+            byId[node.id] = node;
+            (node.children || []).forEach(function (childId) {
+                parents[childId] = node.id;
+            });
+            if (Object.keys(named).some(function (name) { return isSubtype(types, node.metaType, name); })) {
+                queue.push(node.id);
+            }
+        });
+        while (queue.length) {
+            var node = byId[queue.pop()];
+            if (!node || kept[node.id]) {
+                continue;
+            }
+            kept[node.id] = true;
+            queue.push(parents[node.id]);
+            Object.keys(node.pointers || {}).forEach(function (name) {
+                queue.push(node.pointers[name]);
+            });
+            Object.keys(node.sets || {}).forEach(function (name) {
+                queue.push.apply(queue, node.sets[name] || []);
+            });
+        }
+        return nodes.filter(function (node) {
+            return kept[node.id];
+        }).map(function (node) {
+            return Object.assign({}, node, {children: (node.children || []).filter(function (childId) {
+                return kept[childId];
+            })});
+        });
+    }
+
+    // Concepts read through `descendants(T)`, in the order they first appear.
     function descendantTypes(constraints) {
         var found = [];
         function note(name) {
@@ -320,11 +533,14 @@
             if (!expr || typeof expr !== 'object') {
                 return;
             }
-            if (expr.k === 'quant' && expr.within === 'descendants') {
+            if (expr.k === 'quant' && expr.within === 'descendants' && !expr.below) {
                 note(expr.domain);
             }
-            if (expr.k === 'call' && expr.name === 'descendants') {
+            if (expr.k === 'call' && expr.name === 'descendants' && !descendantsBelow(expr)) {
                 note(descendantsArg(expr));
+            }
+            if (expr.k === 'call' && expr.name === 'supported') {
+                supportArgs(expr).concepts.forEach(note);
             }
             Object.keys(expr).forEach(function (key) {
                 var value = expr[key];
@@ -359,6 +575,10 @@
             if (expr.k === 'call' && expr.name === 'descendants') {
                 return;
             }
+            if (expr.k === 'call' && expr.name === 'supported') {
+                walk(supportArgs(expr).item);
+                return;
+            }
             if (expr.k === 'name' && types[expr.name]) {
                 noteType(expr.name);
             }
@@ -381,7 +601,24 @@
             return '[_Contained ' + leanIdent(scopeType) + ' ' + leanIdent(host) + ']';
         }).concat(descendantTypes(constraints).map(function (typeName) {
             return '[_Descendants ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
-        })).join(' ');
+        })).concat(belowTypes(constraints).map(function (typeName) {
+            return '[_Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
+        }), supportCalls(constraints).length ? ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
+    }
+
+    // Says which names a concept has when a constraint asks for one it has not.
+    function assertMember(expr, kind, name, env, types) {
+        var bound = expr.k === 'name' ? boundVar(env, expr.name) : null;
+        var what = {attributes: 'attribute', pointers: 'pointer', sets: 'set'}[kind];
+        var names;
+        if (!bound || !types[bound.typeName] || (kind === 'attributes' && name === 'name')) {
+            return;
+        }
+        names = inherited(types, bound.typeName, kind).map(function (item) { return item.name; });
+        if (names.indexOf(name) === -1) {
+            throw new Error(bound.typeName + ' has no ' + what + ' "' + name + '". ' + (names.length
+                ? 'It has: ' + names.join(', ') + '.' : 'It has no ' + what + 's.'));
+        }
     }
 
     function translateExpr(expr, env, types, scopeType) {
@@ -426,6 +663,7 @@
             if (expr.name === 'children') {
                 return '(' + fcoView(expr.expr, env, types, scopeType) + ')._containment';
             }
+            assertMember(expr.expr, 'attributes', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
                     leanIdent(expr.name) + ')';
@@ -433,6 +671,7 @@
             return '(' + translateExpr(expr.expr, env, types, scopeType) + ').' + leanIdent(expr.name);
         }
         if (expr.k === 'ptr') {
+            assertMember(expr.expr, 'pointers', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').bind fun _t => _t.' +
                     leanIdent(expr.name) + ')';
@@ -443,6 +682,7 @@
             if (!expr.index || expr.index.k !== 'str') {
                 throw new Error('A set access needs a set name.');
             }
+            assertMember(expr.expr, 'sets', expr.index.v, env, types);
             if (optionValued(expr.expr)) {
                 return '(((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
                     leanIdent(expr.index.v) + ').getD [])';
@@ -454,10 +694,13 @@
                 throw new Error('Lean check does not encode "' + expr.name + '" yet.');
             }
             if (expr.name === 'descendants') {
-                return descendantsCollection(descendantsArg(expr), env.model);
+                return descendantsCollection(descendantsArg(expr), env.model, descendantsBelow(expr), env, scopeType);
             }
             if (expr.name === 'unique') {
                 return '(decide ' + uniqueProp(expr, env, types, scopeType) + ')';
+            }
+            if (expr.name === 'supported') {
+                return '(decide ' + supportedProp(expr, env, types, scopeType) + ')';
             }
             args = expr.args.map(function (arg) {
                 return translateExpr(arg, env, types, scopeType);
@@ -482,6 +725,13 @@
             if ((expr.op === '==' || expr.op === '!=') &&
                     (expr.left.k === 'null' || expr.right.k === 'null')) {
                 return nullCompare(expr, env, types, scopeType);
+            }
+            if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
+                owner = byIds(expr, env, types, scopeType);
+                if (owner) {
+                    return expr.op === 'in' ? owner.right + '.contains ' + owner.left :
+                        '(' + owner.left + ' ' + expr.op + ' ' + owner.right + ')';
+                }
             }
             if (looksOptionalNone(expr) && optionValued(expr.left) !== optionValued(expr.right)) {
                 if (expr.op !== '==' && expr.op !== '!=') {
@@ -519,6 +769,69 @@
             throw new Error('Unknown operator "' + expr.op + '".');
         }
         throw new Error('Cannot translate this expression to Lean.');
+    }
+
+    /**
+     * Node identity stated with ids, for the comparisons Lean cannot type as they are: a node against
+     * a set or pointer that may hold several concepts, or that holds ids. Null for any other
+     * comparison.
+     */
+    function byIds(expr, env, types, scopeType) {
+        // `x.parent` may be of any concept.
+        function parentId(side) {
+            return side.k === 'attr' && side.name === 'parent' ?
+                '(parentOf ' + fcoView(side.expr, env, types, scopeType) + ')' : null;
+        }
+        function nodeId(side) {
+            var bound = side.k === 'name' ? boundVar(env, side.name) : null;
+            return bound ? {term: bound.lean + '._id', typeName: bound.typeName} : null;
+        }
+        // The ids in a set of a bound node, or at the end of its pointer.
+        function idsOf(side, kind, name, node) {
+            var bound = side.expr && side.expr.k === 'name' ? boundVar(env, side.expr.name) : null;
+            var targets = null;
+            var field;
+            if (!bound) {
+                return null;
+            }
+            inherited(types, bound.typeName, kind).forEach(function (item) {
+                if (item.name === name) {
+                    targets = (kind === 'sets' ? item.memberTypes : item.targetTypes) || [];
+                }
+            });
+            if (!targets) {
+                return null;
+            }
+            field = bound.lean + '.' + leanIdent(name);
+            if (holdsIds(types, declaringType(types, bound.typeName, kind, name), targets)) {
+                return field;
+            }
+            return targets.length === 1 && targets[0] === node.typeName ? null :
+                '(' + field + '.map fun e => e._id)';
+        }
+        var left = nodeId(expr.left);
+        var right = nodeId(expr.right);
+        var ids;
+        if (expr.op === 'in') {
+            ids = left && expr.right.k === 'set' && expr.right.index && expr.right.index.k === 'str' &&
+                idsOf(expr.right, 'sets', expr.right.index.v, left);
+            return ids ? {left: left.term, right: ids} : null;
+        }
+        if (right && parentId(expr.left)) {
+            return {left: parentId(expr.left), right: 'some ' + right.term};
+        }
+        if (left && parentId(expr.right)) {
+            return {left: parentId(expr.right), right: 'some ' + left.term};
+        }
+        if (right && expr.left.k === 'ptr') {
+            ids = idsOf(expr.left, 'pointers', expr.left.name, right);
+            return ids ? {left: ids, right: 'some ' + right.term} : null;
+        }
+        if (left && expr.right.k === 'ptr') {
+            ids = idsOf(expr.right, 'pointers', expr.right.name, left);
+            return ids ? {left: ids, right: 'some ' + left.term} : null;
+        }
+        return null;
     }
 
     // Lean types whose `==` agrees with `=`, so a comparison can be stated as a proposition.
@@ -583,7 +896,8 @@
         var left;
         var right;
         if (expr.k === 'bool') {
-            return expr.v ? 'True' : 'False';
+            // ALC has concepts named True and False, which would be found first.
+            return expr.v ? '_root_.True' : '_root_.False';
         }
         if (expr.k === 'not') {
             return '¬(' + translateProp(expr.expr, env, types, scopeType) + ')';
@@ -594,11 +908,20 @@
         if (expr.k === 'call' && expr.name === 'unique') {
             return uniqueProp(expr, env, types, scopeType);
         }
+        if (expr.k === 'call' && expr.name === 'supported') {
+            return supportedProp(expr, env, types, scopeType);
+        }
         if (expr.k === 'bin') {
             if (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies') {
                 left = translateProp(expr.left, env, types, scopeType);
                 right = translateProp(expr.right, env, types, scopeType);
                 return '(' + left + ' ' + {and: '∧', or: '∨', implies: '→'}[expr.op] + ' ' + right + ')';
+            }
+            if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
+                left = byIds(expr, env, types, scopeType);
+                if (left) {
+                    return '(' + left.left + ' ' + {in: '∈', '==': '=', '!=': '≠'}[expr.op] + ' ' + left.right + ')';
+                }
             }
             if (['==', '!=', '<', '>', '<=', '>='].indexOf(expr.op) !== -1 && comparable(expr, env, types)) {
                 left = translateExpr(expr.left, env, types, scopeType);
@@ -652,6 +975,60 @@
             leanIdent(attrName) + '))';
     }
 
+    /**
+     * Lean terms that list the ids of the elements for which a constraint does not hold: the
+     * elements of a `forall` whose body is false, and the elements of a `unique` that share their
+     * value. Empty when no element can be named, as for `exists`. These are printed to help the
+     * reader find the element. They prove nothing; the verdict is the theorem's alone.
+     */
+    function offenders(expr, env, types, scopeType) {
+        var domain;
+        var next;
+        var body;
+        var list;
+        var attr;
+        if (expr.k === 'bin' && expr.op === 'and') {
+            return offenders(expr.left, env, types, scopeType)
+                .concat(offenders(expr.right, env, types, scopeType));
+        }
+        if (expr.k === 'quant' && expr.q === 'forall') {
+            domain = quantDomain(expr, types, scopeType, env.model, env);
+            if (!types[domain.elementType]) {
+                return [];
+            }
+            next = {model: env.model, vars: Object.create(env.vars)};
+            next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            if (expr.body.k === 'quant' && expr.body.q === 'forall') {
+                // Name the inner elements, which are what fails.
+                list = expr.condition ? '(' + domain.list + '.filter fun ' + leanIdent(expr.variable) + ' => decide ' +
+                    wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : domain.list;
+                return offenders(expr.body, next, types, scopeType).map(function (ids) {
+                    return '(' + list + '.flatMap fun ' + leanIdent(expr.variable) + ' => ' + ids + ')';
+                });
+            }
+            body = translateProp(expr.body, next, types, scopeType);
+            if (expr.condition) {
+                body = '(' + translateProp(expr.condition, next, types, scopeType) + ' → ' + body + ')';
+            }
+            list = '((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => !decide ' +
+                wrapped(body) + ')';
+            if (expr.body.k === 'call' && expr.body.name === 'supported') {
+                // Name where the support breaks off, not every claim above that place.
+                return ['((' + supportName(supportArgs(expr.body)) + ' checkedModel).faults (_Numbered.missing ' +
+                    leanIdent(scopeType) + ') (' + list + '.map fun e => _numberOf ' + leanIdent(scopeType) +
+                    ' e._id)).map fun i => (_fco i)._id.path'];
+            }
+            return [list + '.map fun e => e._id.path'];
+        }
+        if (expr.k === 'call' && expr.name === 'unique') {
+            attr = 'e.' + leanIdent(expr.args[1].name || expr.args[1].v);
+            list = wrapped(translateExpr(expr.args[0], env, types, scopeType));
+            return ['(' + list + '.filter fun e => (' + list + '.filter fun o => ' +
+                attr.replace('e.', 'o.') + ' == ' + attr + ').length > 1).map fun e => e._id.path'];
+        }
+        return [];
+    }
+
     // The term in parentheses, unless one pair already encloses all of it.
     function wrapped(term) {
         var depth = 0;
@@ -672,7 +1049,7 @@
 
     function translateQuantProp(expr, env, types, scopeType) {
         var leanVar = leanIdent(expr.variable);
-        var domain = quantDomain(expr, types, scopeType, env.model);
+        var domain = quantDomain(expr, types, scopeType, env.model, env);
         var next = {
             model: env.model,
             vars: Object.create(env.vars)
@@ -683,6 +1060,9 @@
         if (expr.condition) {
             var cond = translateProp(expr.condition, next, types, scopeType);
             body = expr.q === 'forall' ? '(' + cond + ' → ' + body + ')' : '(' + cond + ' ∧ ' + body + ')';
+        }
+        if (expr.q === 'one') {
+            return '(WebGMELean.ExactlyOne ' + list + ' fun ' + leanVar + ' => ' + body + ')';
         }
         return '(' + (expr.q === 'forall' ? '∀ ' : '∃ ') + leanVar + ' ∈ ' + list + ', ' + body + ')';
     }
@@ -729,8 +1109,11 @@
     }
 
     function translateQuant(expr, env, types, scopeType) {
+        if (expr.q === 'one') {
+            return '(decide ' + translateQuantProp(expr, env, types, scopeType) + ')';
+        }
         var leanVar = leanIdent(expr.variable);
-        var domain = quantDomain(expr, types, scopeType, env.model);
+        var domain = quantDomain(expr, types, scopeType, env.model, env);
         var next = {
             model: env.model,
             vars: Object.create(env.vars)
@@ -832,6 +1215,17 @@
         return node.id === rootId ? 'checkedModel' : defName(node.id);
     }
 
+    // Lean takes a list literal of more than 64 items apart in a way that makes it postpone every ⟨...⟩
+    // in it, and a hundred of them exhaust its work limit. Short lists joined by ++ do not.
+    function listTerm(terms) {
+        var parts = [];
+        var start;
+        for (start = 0; start === 0 || start < terms.length; start += LIST_PART) {
+            parts.push('[' + terms.slice(start, start + LIST_PART).join(', ') + ']');
+        }
+        return parts.join(' ++ ');
+    }
+
     function emitNode(node, nodesById, types, rootId, parentOf) {
         var name = nodeTerm(node, rootId);
         var parentId = parentOf[node.id];
@@ -843,9 +1237,9 @@
         lines.push('  _parent := ' + (parentId
             ? 'some ⟨' + leanString(parentId === '' ? '/' : parentId) + '⟩'
             : 'none'));
-        lines.push('  _containment := [' + childIds.map(function (childId) {
+        lines.push('  _containment := ' + listTerm(childIds.map(function (childId) {
             return '⟨' + leanString(childId === '' ? '/' : childId) + '⟩';
-        }).join(', ') + ']');
+        })));
         // Every pointer the node has set, wherever its target is. "Required" and `!= null` read this.
         lines.push('  _pointers := [' + Object.keys(node.pointers || {}).sort().filter(function (name) {
             return !!node.pointers[name];
@@ -878,7 +1272,7 @@
                     holdsIds: holdsIds(types, owner, set.memberTypes)
                 }, memberId, nodesById);
             });
-            lines.push('  ' + leanIdent(set.name) + ' := [' + terms.join(', ') + ']');
+            lines.push('  ' + leanIdent(set.name) + ' := ' + listTerm(terms));
         });
         lines.push('}');
         return lines.join('\n');
@@ -957,7 +1351,7 @@
                 }
                 theorem = leanIdent(rule.name + (term === 'checkedModel' ? '_holds' : '_' + term + '_holds'));
                 args = rule.needsResolve ? term + ' resolve' : term;
-                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := rfl');
+                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := by decide');
             });
         });
         return lines;
@@ -981,8 +1375,12 @@
     // (a node number, or an id path for `id`), a `hit` condition and a `value`. The tree splits on
     // `key < k` and confirms a leaf with `hit`, so a wrong split can only miss, never mislabel.
     // The explanation for a generated self-check, or null. `_kids_faithful_64` is one block.
+    // Marks the lines that list the elements breaking a constraint in Lean's output.
+    var OFFENDING = '_offending';
+    var OFFENDING_SHOWN = 10;
+
     function generatorCheck(name) {
-        return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful)_\d+$/, '$1')] || null;
+        return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful|_number_faithful)_\d+$/, '$1')] || null;
     }
 
     function lookupTree(param, cases, fallback, indent) {
@@ -1100,12 +1498,34 @@
         '-- The nodes exactly `depth` levels below node `i`.',
         'def _layer (kids : Nat → List Nat) : Nat → Nat → List Nat',
         '  | 0, i => [i]',
-        '  | depth + 1, i => (kids i).bind (_layer kids depth)',
+        '  | depth + 1, i => (kids i).flatMap (_layer kids depth)',
         '',
         '-- Node `i` and the nodes below it, fewer than `fuel` levels down, each parent before its children.',
         'def _subtree (kids : Nat → List Nat) : Nat → Nat → List Nat',
         '  | 0, _ => []',
-        '  | fuel + 1, i => i :: (kids i).bind (_subtree kids fuel)',
+        '  | fuel + 1, i => i :: (kids i).flatMap (_subtree kids fuel)',
+        ''
+    ];
+
+    // Only with supported(...) and descendants(T, m): nodes by number, and arrows between them, for WebGMELean.Argument.
+    var SUPPORT_PRELUDE = [
+        '-- The number of each node of the model, and one number that no node has.',
+        'class _Numbered (scope : Type) where',
+        '  number : _NodeId → Option Nat',
+        '  missing : Nat',
+        '',
+        'def _numberOf (scope : Type) [_Numbered scope] (id : _NodeId) : Nat :=',
+        '  (_Numbered.number scope id).getD (_Numbered.missing scope)',
+        '',
+        '-- An arrow that starts nowhere in the model supports nothing in it. One that leads nowhere keeps',
+        '-- its place, so what it starts from is not taken as supported.',
+        'def _arrow (scope : Type) [_Numbered scope] (source target : Option _NodeId) : Option (Nat × Nat) :=',
+        '  (source.bind (_Numbered.number scope)).map fun x =>',
+        '    (x, (target.bind (_Numbered.number scope)).getD (_Numbered.missing scope))',
+        '',
+        '-- Every node of type `node` below the node with this id, at any depth.',
+        'class _Below (scope node : Type) where',
+        '  below : _NodeId → List node',
         ''
     ];
 
@@ -1113,12 +1533,15 @@
     var GENERATOR_CHECKS = {
         _kids_faithful: 'The numbered child table for descendants(...) does not match the nodes\' ' +
             'children. This is a generator error, not a model error.',
+        _number_faithful: 'The numbering of the nodes for supported(...) misses a node or gives two nodes the ' +
+            'same number. This is a generator error, not a model error.',
         _descendants_complete: 'The walk for descendants(...) stops before the deepest node, so it ' +
             'could miss nodes. This is a generator error, not a model error.'
     };
 
     // A lookup by node number. `cases` are [number, value] pairs.
     var FAITHFUL_BLOCK = 64;
+    var LIST_PART = 32;
 
     function lookupChain(name, resultType, cases, fallback) {
         return [
@@ -1166,10 +1589,10 @@
         for (start = 0; start < ordered.length; start += FAITHFUL_BLOCK) {
             chunks.push('theorem ' + leanIdent('_kids_faithful_' + start) + ' : ∀ i ∈ List.range\' ' + start + ' ' +
                 Math.min(FAITHFUL_BLOCK, ordered.length - start) +
-                ', ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide');
+                ', ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide +kernel');
             chunks.push('');
         }
-        chunks.push('theorem _descendants_complete : _layer _kids _depth _root = [] := by decide');
+        chunks.push('theorem _descendants_complete : _layer _kids _depth _root = [] := by decide +kernel');
         chunks.push('');
         typeNames.forEach(function (typeName) {
             var target = leanIdent(typeName);
@@ -1193,6 +1616,264 @@
         return chunks.join('\n');
     }
 
+    // `_depth` levels reach the bottom from the root (`_descendants_complete`), so also from any
+    // node below it.
+    function emitBelow(scopeType, typeNames) {
+        return typeNames.map(function (typeName) {
+            return 'instance : _Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ' where\n' +
+                '  below id := match _Numbered.number ' + leanIdent(scopeType) + ' id with\n' +
+                '    | some i => ((_subtree _kids _depth i).drop 1).filterMap ' +
+                leanFix.derivedIdent('_nth', typeName) + '\n' +
+                '    | none => []\n';
+        }).join('\n');
+    }
+
+    // The model's side of supported(...). The number found for an id counts only when the node with
+    // that number has that id, so two ids never share a number. `_number_faithful` proves that every
+    // node is found under its own number.
+    function emitNumbering(scopeType, ordered, rootId) {
+        var chunks = ['def _find : _NodeId → Option Nat\n  | id =>\n    ' + lookupTree('id', ordered.map(function (node, i) {
+            return {key: idKey(node), hit: 'id == ' + nodeTerm(node, rootId) + '._id', value: 'some ' + i};
+        }), 'none', '    '), ''];
+        var start;
+        chunks.push('instance : _Numbered ' + leanIdent(scopeType) + ' where');
+        chunks.push('  number id := (_find id).bind fun i => if (_fco i)._id == id then some i else none');
+        chunks.push('  missing := ' + ordered.length);
+        chunks.push('');
+        for (start = 0; start < ordered.length; start += FAITHFUL_BLOCK) {
+            chunks.push('theorem ' + leanIdent('_number_faithful_' + start) + ' : ∀ i ∈ List.range\' ' + start + ' ' +
+                Math.min(FAITHFUL_BLOCK, ordered.length - start) +
+                ', _Numbered.number ' + leanIdent(scopeType) + ' (_fco i)._id = some i := by decide +kernel');
+            chunks.push('');
+        }
+        return chunks.join('\n');
+    }
+
+    /**
+     * What a constraint amounts to, for every model of the metamodel: theorems about `checked`, which
+     * stands for any node of the scope concept. The constraint is taken apart down to parts of a known
+     * shape, and each part gets the theorem that the Lean library proves for that shape:
+     *
+     *   exists p in P: ...          which item is left without a p when one p is removed
+     *   supported(...)              nothing at or below is unsupported, and nothing runs in a circle
+     *   one p in P: ...             there is such a p, and any two are the same
+     *   unique(collection, attr)    two elements with the same value are the same
+     *
+     * `forall`, `where`, `implies`, `and` and `or` around them are followed. A part of any other shape
+     * gets none. Lean checks each proof, so a mistake here cannot give a false theorem.
+     */
+    function generalTheorems(constraint, types, scopeType) {
+        var rule = leanIdent(constraint.name);
+        var known = containedInstanceBinders(types, scopeType, [constraint]);
+        var params = '(checked : ' + leanIdent(scopeType) + ')' + (known ? ' ' + known : '');
+        var found = [];
+
+        // `at`: binders so far, the proof of this part from `rule`, and the innermost item.
+        function walk(expr, at) {
+            var domain;
+            var next;
+            var inner;
+            if (expr.k === 'quant' && expr.q === 'forall') {
+                domain = quantDomain(expr, types, scopeType, 'checked', at.env);
+                next = {model: 'checked', vars: Object.create(at.env.vars)};
+                next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+                inner = at.binders.length;
+                walk(expr.body, {
+                    env: next,
+                    binders: at.binders.concat(
+                        '(' + leanIdent(expr.variable) + ' : ' + leanIdent(domain.elementType) + ')',
+                        '(_h' + inner + ' : ' + leanIdent(expr.variable) + ' ∈ ' + domain.list + ')',
+                        expr.condition ? '(_c' + inner + ' : ' + translateProp(expr.condition, next, types, scopeType) + ')' : []
+                    ),
+                    proof: at.proof + ' ' + leanIdent(expr.variable) + ' _h' + inner + (expr.condition ? ' _c' + inner : ''),
+                    item: domain.elementType,
+                    split: at.split
+                });
+            } else if (expr.k === 'bin' && expr.op === 'implies') {
+                inner = at.binders.length;
+                walk(expr.right, Object.assign({}, at, {
+                    binders: at.binders.concat('(_c' + inner + ' : ' + translateProp(expr.left, at.env, types, scopeType) + ')'),
+                    proof: at.proof + ' _c' + inner
+                }));
+            } else if (expr.k === 'bin' && expr.op === 'and') {
+                walk(expr.left, Object.assign({}, at, {proof: '(' + at.proof + ').1', split: true}));
+                walk(expr.right, Object.assign({}, at, {proof: '(' + at.proof + ').2', split: true}));
+            } else if ((expr.k === 'bin' && expr.op === 'or') || (expr.k === 'quant' && expr.q === 'exists')) {
+                linked(expr, at);
+            } else if (expr.k === 'quant' && expr.q === 'one') {
+                exactlyOne(expr, at);
+            } else if (expr.k === 'call' && expr.name === 'supported') {
+                supported(expr, at);
+            } else if (expr.k === 'call' && expr.name === 'unique') {
+                unique(expr, at);
+            }
+        }
+
+        function add(ending, lines, meaning) {
+            var name = leanFix.derivedIdent('', constraint.name, '_', ending);
+            var count = found.filter(function (item) { return item.ending === ending; }).length;
+            found.push({
+                ending: ending,
+                constraint: constraint.name,
+                name: count ? leanFix.derivedIdent('', constraint.name, '_', ending + '_' + (count + 1)) : name,
+                meaning: meaning,
+                lines: lines
+            });
+        }
+
+        // The variable of `exists` or `one`, its list, and what is said about it.
+        function bound(expr, at) {
+            var domain = quantDomain(expr, types, scopeType, 'checked', at.env);
+            var next = {model: 'checked', vars: Object.create(at.env.vars)};
+            var body;
+            next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            body = translateProp(expr.body, next, types, scopeType);
+            if (expr.condition) {
+                body = '(' + translateProp(expr.condition, next, types, scopeType) + ' ∧ ' + body + ')';
+            }
+            return {variable: leanIdent(expr.variable), concept: domain.elementType, list: domain.list, body: body};
+        }
+
+        function linked(expr, at) {
+            var options = [];
+            (function split(part, reach) {
+                if (part.k === 'bin' && part.op === 'or') {
+                    split(part.left, reach.concat('left'));
+                    split(part.right, reach.concat('right'));
+                } else {
+                    options.push({expr: part, reach: reach});
+                }
+            }(expr, []));
+            options.forEach(function (option, index) {
+                var p;
+                var others;
+                var P;
+                var only;
+                var left;
+                if (option.expr.k !== 'quant' || option.expr.q !== 'exists') {
+                    return;
+                }
+                p = bound(option.expr, at);
+                P = '(fun ' + p.variable + ' : ' + leanIdent(p.concept) + ' => ' + p.body + ')';
+                others = options.filter(function (_other, i) { return i !== index; }).map(function (other) {
+                    return translateProp(other.expr, at.env, types, scopeType);
+                });
+                left = '(∃ ' + p.variable + ' ∈ ' + p.list + ', ' + p.variable + ' ≠ _removed ∧ ' + p.body + ')';
+                only = '(' + P + ' _removed ∧ ∀ ' + p.variable + ' ∈ ' + p.list + ', ' + p.body + ' → ' +
+                    p.variable + ' = _removed)';
+                add('without_' + p.concept, [
+                    params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' (_removed : ' + leanIdent(p.concept) + ') :',
+                    '    (¬ ' + (others.length ? '(' + left + ' ∨ (' + others.join(' ∨ ') + '))' : left) + ') ↔',
+                    '      ' + only + (others.length ? ' ∧ ¬ (' + others.join(' ∨ ') + ')' : '') + ' :=',
+                    '  WebGMELean.' + (others.length
+                        ? 'without_one_or (P := ' + P + ') ' + reorder(expr, at.proof, index)
+                        : 'without_one (P := ' + P + ') (' + at.proof + ')') + ' _removed'
+                ], 'While this rule holds, taking away one ' + p.concept + ' breaks it for ' + (at.item
+                    ? 'exactly the ' + at.item + ' elements that depend on that ' + p.concept + ' alone.'
+                    : 'the model exactly when nothing else satisfies it.'));
+            });
+
+            // Brings the option with this index to the front: A ∨ B ∨ C becomes B ∨ (A ∨ C).
+            function reorder(tree, proof, index) {
+                var leaf = 0;
+                function inject(i) {
+                    var rest = options.length - 1;
+                    var place = i < index ? i : i - 1;
+                    var term = '_o';
+                    var k;
+                    if (i === index) {
+                        return '(Or.inl _o)';
+                    }
+                    if (place < rest - 1) {
+                        term = '(Or.inl ' + term + ')';
+                    }
+                    for (k = 0; k < place; k += 1) {
+                        term = '(Or.inr ' + term + ')';
+                    }
+                    return '(Or.inr ' + term + ')';
+                }
+                function cases(part, term) {
+                    if (part.k === 'bin' && part.op === 'or') {
+                        return '(Or.elim (' + term + ') (fun _o => ' + cases(part.left, '_o') + ') (fun _o => ' +
+                            cases(part.right, '_o') + '))';
+                    }
+                    leaf += 1;
+                    return inject(leaf - 1);
+                }
+                return cases(tree, proof);
+            }
+        }
+
+        function exactlyOne(expr, at) {
+            var p = bound(expr, at);
+            var P = '(fun ' + p.variable + ' : ' + leanIdent(p.concept) + ' => ' + p.body + ')';
+            add('one_' + p.concept, [
+                params + ' (rule : ' + rule + ' checked)' + spaced(at.binders),
+                '    (_distinct : List.Nodup ' + p.list + ') :',
+                '    (∃ ' + p.variable + ' ∈ ' + p.list + ', ' + p.body + ') ∧',
+                '      ∀ _p ∈ ' + p.list + ', ∀ _q ∈ ' + p.list + ', ' + P + ' _p → ' + P + ' _q → _p = _q :=',
+                '  (WebGMELean.exactlyOne_iff _distinct).mp (' + at.proof + ')'
+            ], 'While this rule holds, ' + (at.item ? 'every ' + at.item : 'the model') + ' has a matching ' + p.concept +
+                ' and never a second one (given a list that names no ' + p.concept + ' twice).');
+        }
+
+        function supported(expr, at) {
+            var parts = supportArgs(expr);
+            var argument = '(' + supportName(parts) + ' checked)';
+            var item = '(_numberOf ' + leanIdent(scopeType) + ' (' + translateExpr(parts.item, at.env, types, scopeType) + ')._id)';
+            var means = '((' + argument + '.Developed ' + item + ' ∧ ∀ _y, ' + argument + '.Reaches ' + item + ' _y → ' +
+                argument + '.Developed _y) ∧\n      (¬ ' + argument + '.Reaches ' + item + ' ' + item + ' ∧ ∀ _y, ' + argument +
+                '.Reaches ' + item + ' _y → ¬ ' + argument + '.Reaches _y _y))';
+            var names = at.binders.map(function (binder) { return binder.slice(1).split(' : ')[0]; }).join(' ');
+            var text = (at.item ? 'for every ' + at.item + ', ' : '') + 'all ' + parts.connection +
+                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.';
+            if (at.split) {
+                add('means', [
+                    params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
+                    '    ' + means + ' :=',
+                    '  WebGMELean.Argument.supported_iff.mp (' + at.proof + ')'
+                ], 'While this rule holds, ' + text);
+                return;
+            }
+            // In both directions, so a rule that fails is a fact about the model too.
+            add('means', [
+                params + ' :',
+                '    ' + rule + ' checked ↔ ' + (at.binders.length ? '∀ ' + at.binders.join(' ') + ',' : ''),
+                '      ' + means + ' :=',
+                names ? '  ⟨fun rule ' + names + ' => WebGMELean.Argument.supported_iff.mp (' + at.proof + '),' :
+                    '  ⟨fun rule => WebGMELean.Argument.supported_iff.mp rule,',
+                '    fun _all' + (names ? ' ' + names : '') + ' => WebGMELean.Argument.supported_iff.mpr (_all' +
+                    (names ? ' ' + names : '') + ')⟩'
+            ], 'This rule holds exactly when, ' + text);
+        }
+
+        function unique(expr, at) {
+            var list = translateExpr(expr.args[0], at.env, types, scopeType);
+            var attribute = expr.args[1].name || expr.args[1].v;
+            add('identifies', [
+                params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
+                '    ∀ _x ∈ ' + list + ', ∀ _y ∈ ' + list + ',',
+                '      _x.' + leanIdent(attribute) + ' = _y.' + leanIdent(attribute) + ' → _x = _y :=',
+                '  WebGMELean.same_value_same_item (' + at.proof + ')'
+            ], 'While this rule holds, two ' + collectionElementType(expr.args[0], types, scopeType) + ' elements with the same ' + attribute +
+                ' are one and the same.');
+        }
+
+        function spaced(binders) {
+            return binders.length ? ' ' + binders.join(' ') : '';
+        }
+
+        walk(constraint.body, {env: {model: 'checked', vars: {}}, binders: [], proof: 'rule', item: null, split: false});
+        return found.map(function (item) {
+            return {
+                constraint: item.constraint,
+                name: item.name,
+                meaning: item.meaning,
+                source: '/-- ' + item.meaning + ' -/\ntheorem ' + item.name + ' ' + item.lines.join('\n')
+            };
+        });
+    }
+
     function buildProgram(options) {
         var domainSource = String(options && options.domainSource || '');
         var scopeType = options && options.scopeType || '';
@@ -1204,7 +1885,11 @@
         var constraintsImport = options && options.constraintsImport || 'Generated.Constraints';
         var namespace = (domainSource.match(/^namespace\s+(\S+)/m) || [])[1] || 'Domain';
         var parsed;
-        var modelBody = [];
+        // Lean's default recursion depth is too small for hundreds of nodes, or for one with a hundred children.
+        // Its work limit is meant for proofs written by hand; a run has a time limit of its own (leanRun).
+        // Rules are settled by a plain `decide`, which says "is false" when a rule is broken. What the generator
+        // states about its own tables goes to the kernel only, which is faster but does not say why it refuses.
+        var modelBody = ['set_option maxRecDepth 100000', 'set_option maxHeartbeats 0', ''];
         var constraintDefs = [];
         var theorems = [];
         var env;
@@ -1213,6 +1898,11 @@
         var ordered;
         var descendantsUsed;
         var prelude = [];
+        var supports = [];
+        var below = [];
+        var library;
+        var libraryImport;
+        var general = [];
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -1228,6 +1918,11 @@
         try {
             var nodesById = {};
             var parentOf = {};
+            if (options.constraintsOnly) {
+                nodes = readableNodes(nodes, rootId, parsed.constraints, types);
+                modelBody.push('-- Only the nodes that the constraints can read. META rules are not checked here.');
+                modelBody.push('');
+            }
             nodes.forEach(function (node) {
                 nodesById[node.id] = node;
                 (node.children || []).forEach(function (childId) {
@@ -1253,10 +1948,23 @@
             modelBody.push('');
             readers = {};
             modelBody.push(emitContained(scopeType, types, nodes, rootId, readers));
+            below = belowTypes(parsed.constraints);
             descendantsUsed = descendantTypes(parsed.constraints);
+            descendantsUsed = descendantsUsed.concat(below.filter(function (name) {
+                return descendantsUsed.indexOf(name) === -1;
+            }));
             if (descendantsUsed.length) {
                 prelude = DESCENDANTS_PRELUDE.slice();
                 modelBody.push(emitDescendants(scopeType, types, ordered, rootId, descendantsUsed));
+            }
+            supports = supportCalls(parsed.constraints);
+            if (supports.length || below.length) {
+                prelude = prelude.concat(SUPPORT_PRELUDE);
+                modelBody.push(emitNumbering(scopeType, ordered, rootId));
+                modelBody.push(emitBelow(scopeType, below));
+                supports.forEach(function (parts) {
+                    constraintDefs = constraintDefs.concat(supportDef(parts, types, scopeType));
+                });
             }
             env = {model: 'checked', vars: {}};
             (parsed.constraints || []).forEach(function (constraint) {
@@ -1274,25 +1982,38 @@
                 constraintDefs.push('');
                 theorems.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
                     leanIdent(constraint.name) + ' checkedModel := by decide');
+                offenders(constraint.body, {model: 'checkedModel', vars: {}}, types, scopeType).forEach(function (ids) {
+                    theorems.push('#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' +
+                        leanString(constraint.name) + ' :: (' + ids + ')))');
+                });
                 theorems.push('');
+                general = general.concat(generalTheorems(constraint, types, scopeType));
             });
-            metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
-                theorems.push(line);
-            });
+            if (!options.constraintsOnly) {
+                metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
+                    theorems.push(line);
+                });
+            }
         } catch (err) {
             return fail(err.message || String(err));
         }
 
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
+        library = (supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
+        libraryImport = library.map(function (name) { return 'import WebGMELean.' + name + '\n'; }).join('');
         return {
             ok: true,
             error: '',
             proved: (parsed.constraints || []).length,
+            // Files of the Lean library that the program's theorems rest on.
+            library: library.map(function (name) { return 'WebGMELean/' + name + '.lean'; }),
+            // How many nodes the program holds; fewer than the model has with constraintsOnly.
+            nodeCount: nodes.length,
             namespace: namespace,
             // Types and META rules: changes only with the META.
             domainModule: domainSource.replace(/\s*$/, '') + '\n\nend ' + namespace + '\n',
             // Constraint defs over the domain: changes with the constraint text.
-            constraintsModule: 'import ' + domainImport + '\n\n' +
+            constraintsModule: libraryImport + 'import ' + domainImport + '\n\n' +
                 'namespace ' + namespace + '\n\n' +
                 prelude.concat(constraintDefs).join('\n') +
                 '\nend ' + namespace + '\n',
@@ -1301,8 +2022,15 @@
                 'namespace ' + namespace + '\n\n' +
                 modelBody.concat(theorems).join('\n') +
                 '\nend ' + namespace + '\n',
+            // What the constraints amount to for every model. Names no model: changes with the constraint text.
+            general: general,
+            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport ' +
+                constraintsImport + '\n\nnamespace ' + namespace + '\n\n' +
+                general.map(function (item) { return item.source; }).join('\n\n') + '\n\n' +
+                general.map(function (item) { return '#print axioms ' + item.name; }).join('\n') +
+                '\n\nend ' + namespace + '\n' : '',
             // Single-file form kept for artifacts and tests that do not use Lake modules.
-            source: domainSource.replace(/\s*$/, '') + '\n\n' +
+            source: libraryImport + domainSource.replace(/\s*$/, '') + '\n\n' +
                 monolithic.join('\n') + '\nend ' + namespace + '\n'
         };
     }
@@ -1413,17 +2141,46 @@
         return items;
     }
 
+    // The element ids printed for a constraint (see offenders), as nodes.
+    function offendingNodes(logText, constraintName, nodes) {
+        var ids = {};
+        String(logText || '').split(/\r?\n/).forEach(function (line) {
+            var words = line.trim().split(' ');
+            if (words[0] === OFFENDING && words[1] === constraintName) {
+                words.slice(2).forEach(function (id) {
+                    ids[id] = true;
+                });
+            }
+        });
+        return (nodes || []).filter(function (node) {
+            return ids[node.id];
+        }).map(function (node) {
+            return {id: node.id, name: node.name || ''};
+        });
+    }
+
+    function offendingText(found) {
+        if (!found.length) {
+            return '';
+        }
+        return '. Broken by: ' + found.slice(0, OFFENDING_SHOWN).map(function (node) {
+            return (node.name || 'unnamed') + ' (' + node.id + ')';
+        }).join(', ') + (found.length > OFFENDING_SHOWN
+            ? ' and ' + (found.length - OFFENDING_SHOWN) + ' more' : '') + '.';
+    }
+
+    // Lean names some of its errors: "error(lean.invalidField): ...". Its hints are about Lean, not the rule.
     function leanErrors(logText) {
         var errors = [];
         var current = null;
         String(logText || '').split(/\r?\n/).forEach(function (line) {
-            var match = /^.*:(\d+):\d+:\s*error:\s*(.*)$/.exec(line);
+            var match = /^.*:(\d+):\d+:\s*error(?:\([^)]*\))?:\s*(.*)$/.exec(line);
             if (match) {
                 current = {line: Number(match[1]), message: match[2], lines: [match[2]]};
                 errors.push(current);
                 return;
             }
-            if (current && line.trim()) {
+            if (current && line.trim() && line.indexOf(OFFENDING + ' ') !== 0 && !/^Hint: /.test(line)) {
                 current.lines.push(line);
             }
         });
@@ -1479,6 +2236,21 @@
         return rule + ' does not hold for ' + nodeLabel + '.';
     }
 
+    /**
+     * Whether Lean stopped before it could tell if a theorem holds. `decide` says "is false" when it
+     * has settled that a constraint does not hold; any other error on a constraint settles nothing.
+     */
+    function undecided(error, isConstraint) {
+        var text = error.lines.join('\n');
+        return isConstraint ? !/\bis false\b/.test(text) :
+            /maximum recursion depth|\(deterministic\) timeout|maximum number of heartbeats|stack overflow/i.test(text);
+    }
+
+    function undecidedText(name, error) {
+        return 'Lean could not settle ' + name + ', so this is not a verdict on the model. Lean says: ' +
+            error.lines.slice(0, 2).join(' ');
+    }
+
     function diagnoseRun(options) {
         var source = options && options.source || '';
         var text = options && options.text || '';
@@ -1529,7 +2301,8 @@
                     name: section.name,
                     body: section.lines.join(' '),
                     detail: section.name + ' does not hold.' +
-                        (section.lines.length ? ' ' + section.lines.join(' ') : '')
+                        (section.lines.length ? ' ' + section.lines.join(' ') : '') +
+                        offendingText(offendingNodes(options && options.log, section.name, nodes))
                 };
             }
             Object.keys(byName).forEach(function (candidate) {
@@ -1575,6 +2348,10 @@
                         detail: 'The generated check failed. ' + error.lines.slice(0, 4).join(' ')
                     });
                     return;
+                }
+                if (described.kind !== 'program' && undecided(error, described.kind === 'constraint')) {
+                    described = {kind: 'program', name: described.name, body: described.body,
+                        detail: undecidedText(described.name, error)};
                 }
                 failures.push(described);
             });
@@ -1624,7 +2401,205 @@
         };
     }
 
+    /**
+     * The result of every theorem in a checked model module, for the evidence record.
+     *
+     * Lean elaborates each theorem on its own, so a theorem without an error was proved. That stops
+     * being true when a definition is broken (later theorems may then rest on it), or when Lean did
+     * not finish; nothing is reported as proved in those cases.
+     *
+     * @param {object} options - source (model module), log, text, nodes, rootId, and finished:
+     *   true when Lean ran on the model module to the end.
+     */
+    function theoremResults(options) {
+        var decls = declarations(options.source);
+        var sections = constraintSections(options.text);
+        var byTerm = {};
+        var concepts = {FCO: true};
+        var errors = {};
+        var open = {};
+        // Lean can be set to stop after a number of errors. What comes after was then not checked.
+        var broken = options.finished && !/maximum number of errors \(/.test(options.log || '') ? '' :
+            'Lean did not finish checking the model.';
+        var theorems;
+        (options.nodes || []).forEach(function (node) {
+            byTerm[nodeTerm(node, options.rootId)] = node;
+            if (node.metaType) {
+                concepts[node.metaType] = true;
+            }
+        });
+        leanErrors(options.log).forEach(function (error) {
+            var nearest = null;
+            decls.forEach(function (decl) {
+                if (decl.line <= error.line) {
+                    nearest = decl;
+                }
+            });
+            if (!nearest || nearest.kind !== 'theorem') {
+                broken = broken || 'The generated program is broken: ' + error.message;
+                return;
+            }
+            if (errors[nearest.name]) {
+                return;
+            }
+            errors[nearest.name] = error.lines.slice(0, 6).join('\n');
+            open[nearest.name] = undecided(error, sections.some(function (item) {
+                return item.name + '_holds' === nearest.name;
+            })) && undecidedText(nearest.name.replace(/_holds$/, ''), error);
+        });
+        if (options.finished && options.exitCode !== 0 && !broken && !Object.keys(errors).length) {
+            broken = 'Lean failed without naming a theorem.';
+        }
+        theorems = decls.filter(function (decl) {
+            return decl.kind === 'theorem';
+        }).map(function (decl) {
+            var stem = decl.name.replace(/_holds$/, '');
+            var section = sections.filter(function (item) {
+                return item.name === stem;
+            })[0];
+            var result = {
+                name: decl.name,
+                status: broken || open[decl.name] ? 'unknown' : errors[decl.name] ? 'failed' : 'proved'
+            };
+            var term = '';
+            if (errors[decl.name]) {
+                result.message = errors[decl.name];
+            }
+            if (generatorCheck(stem)) {
+                result.kind = 'generator';
+                return result;
+            }
+            if (section) {
+                result.kind = 'constraint';
+                result.statement = section.lines.join(' ');
+                if (result.status === 'failed') {
+                    result.brokenBy = offendingNodes(options.log, section.name, options.nodes);
+                }
+                return result;
+            }
+            result.kind = 'meta';
+            Object.keys(byTerm).forEach(function (candidate) {
+                if (stem.endsWith('_' + candidate) && candidate.length > term.length) {
+                    term = candidate;
+                }
+            });
+            result.node = term ? byTerm[term].id : options.rootId;
+            if (result.status === 'failed') {
+                result.statement = metaDetail(term ? stem.slice(0, -(term.length + 1)) : stem,
+                    (term && byTerm[term].name) || 'The model', Object.keys(concepts));
+            }
+            return result;
+        });
+        // With nothing shown to fail and something left open, there is no verdict.
+        if (!broken && !theorems.some(function (item) { return item.status === 'failed'; })) {
+            broken = Object.keys(open).map(function (name) { return open[name]; }).filter(Boolean)[0] || '';
+        }
+        return {
+            status: broken ? 'error' : Object.keys(errors).length ? 'failed' : 'passed',
+            error: broken,
+            theorems: theorems
+        };
+    }
+
+    /**
+     * Which of the theorems for every model Lean proved. Each is followed by `#print axioms`, which
+     * answers only for a theorem that exists and names `sorryAx` when its proof was not accepted.
+     */
+    function generalResults(program, log) {
+        return (program.general || []).map(function (item) {
+            var said = String(log || '').split('\n').filter(function (line) {
+                return line.indexOf('\'' + program.namespace + '.' + item.name + '\' ') !== -1;
+            }).join(' ');
+            return {
+                constraint: item.constraint,
+                name: item.name,
+                meaning: item.meaning,
+                status: said && said.indexOf('sorryAx') === -1 ? 'proved' : 'unknown'
+            };
+        });
+    }
+
+    /**
+     * Which rules of a set are not valid, and why, when the set could not be checked: tried one by one
+     * when the program could not be built, or read from Lean's errors when it did not compile.
+     *
+     * @param {object} options - as for buildProgram
+     * @param {object} [program] - the program that was built
+     * @param {string} [log] - Lean's output from building Generated/Constraints.lean
+     * @returns {object} rule name to message; empty when no single rule is at fault
+     */
+    function invalidRules(options, program, log) {
+        var errors = {};
+        var header = (/^\s*constraintset\b.*$/m.exec(options.text || '') || [''])[0];
+        var decls;
+        if (!program || !program.ok) {
+            constraintSections(options.text).forEach(function (rule) {
+                var alone = buildProgram(Object.assign({}, options, {
+                    text: header + '\nconstraint ' + rule.name + ' [error]\n' + rule.lines.join('\n'),
+                    nodes: (options.nodes || []).filter(function (node) {
+                        return node.id === options.rootId;
+                    }).map(function (node) { return Object.assign({}, node, {children: []}); }),
+                    constraintsOnly: true
+                }));
+                if (!alone.ok) {
+                    errors[rule.name] = alone.error;
+                }
+            });
+            return errors;
+        }
+        decls = declarations(program.constraintsModule);
+        // Lake writes "error: <file>:<line>:<column>: <message>", Lean "<file>:<line>:<column>: error: <message>".
+        leanErrors(String(log || '').replace(/^error: (.*Constraints\.lean:\d+:\d+:) /gm, '$1 error: '))
+            .forEach(function (error) {
+                var nearest = null;
+                decls.forEach(function (decl) {
+                    if (decl.line <= error.line) {
+                        nearest = decl;
+                    }
+                });
+                if (nearest && !errors[nearest.name] && constraintSections(options.text).some(function (rule) {
+                    return rule.name === nearest.name;
+                })) {
+                    errors[nearest.name] = refusal(error);
+                }
+            });
+        return errors;
+    }
+
+    // Lean's error about a rule, with the usual cause said in the terms of the rule.
+    function refusal(error) {
+        var text = error.lines.slice(0, 6).join(' ').slice(0, 400);
+        if (/type mismatch|failed to synthesize/i.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
+            return 'Lean refuses this rule: it compares or uses a value of the wrong kind (text, number, true/false). ' +
+                'Text values are written in quotes. Lean says: ' + text;
+        }
+        return 'Lean refuses this rule: ' + text;
+    }
+
+    /**
+     * Why Lean refuses a rule, from compiling it without a model. An error inside a theorem for every model
+     * is the generator's, not the rule's, and is left out.
+     */
+    function ruleErrors(source, log, general) {
+        var decls = declarations(source);
+        var theorems = (general || []).map(function (item) { return item.name; });
+        return leanErrors(log).filter(function (error) {
+            var nearest = null;
+            decls.forEach(function (decl) {
+                if (decl.line <= error.line) {
+                    nearest = decl;
+                }
+            });
+            return !nearest || theorems.indexOf(nearest.name) === -1;
+        }).slice(0, 1).map(refusal);
+    }
+
     return {
+        ruleErrors: ruleErrors,
+        invalidRules: invalidRules,
+        constraintSections: constraintSections,
+        generalResults: generalResults,
+        theoremResults: theoremResults,
         buildProgram: buildProgram,
         metamodelNodes: metamodelNodes,
         diagnoseRun: diagnoseRun

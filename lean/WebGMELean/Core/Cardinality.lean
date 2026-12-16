@@ -1,10 +1,3 @@
-/-!
-# Cardinality Constraints for Model Verification
-
-This module provides cardinality predicates commonly used in
-metamodeling constraints (multiplicities, uniqueness, etc.).
--/
-
 import WebGMELean.Core.Model
 import WebGMELean.Core.Connectivity
 
@@ -97,3 +90,10 @@ def typeCountSatisfied (m : Model) (metaType : String) (bounds : Bounds) : Bool 
   satisfiesBounds (m.getNodesByType metaType).length bounds
 
 end WebGMELean.Cardinality
+
+/-!
+# Cardinality Constraints for Model Verification
+
+This module provides cardinality predicates commonly used in
+metamodeling constraints (multiplicities, uniqueness, etc.).
+-/

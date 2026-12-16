@@ -1,9 +1,3 @@
-/-!
-# Custom Tactics for Model Verification
-
-This module provides tactics that simplify proving model constraints.
--/
-
 import WebGMELean.Core
 
 namespace WebGMELean.Tactics
@@ -31,13 +25,19 @@ macro "simp_constraint" : tactic =>
 
 /-- Tactic to case split on Option values -/
 macro "split_option" e:term : tactic =>
-  `(tactic| (cases $e with | none => · | some val => ·))
+  `(tactic| (cases $e:term with | none => skip | some val => skip))
 
 /-- Tactic to handle list membership proofs -/
 macro "list_mem" : tactic =>
   `(tactic| (
-    simp only [List.mem_filter, List.mem_map, List.mem_bind, List.mem_cons, List.mem_nil_iff]
+    simp only [List.mem_filter, List.mem_map, List.mem_flatMap, List.mem_cons, List.mem_nil_iff]
     constructor <;> try rfl
   ))
 
 end WebGMELean.Tactics
+
+/-!
+# Custom Tactics for Model Verification
+
+This module provides tactics that simplify proving model constraints.
+-/

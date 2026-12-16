@@ -491,6 +491,43 @@ forall r in descendants(Requirement): r.Id != ""
 unique(descendants(Requirement), Id)
 ```
 
+#### `descendants(Type, node)` — Every `Type` below one node
+
+`node` is the variable of an enclosing quantifier:
+
+```
+// Every hazard in a hazard log has a name
+forall log in descendants(HazardModel):
+  forall h in descendants(Hazard, log): h.name != ""
+```
+
+### Exactly one
+
+#### `one x in Type: condition` — The condition holds for exactly one `x`
+
+```
+// Every hazard in the log is named in exactly one bowtie
+forall log in descendants(HazardModel):
+  forall h in descendants(Hazard, log):
+    one d in descendants(DRM):
+      exists k in descendants(Hazard, d): k.name == h.name
+```
+
+### Support
+
+#### `supported(node, Connection, Evidence, Reference->pointer)` — The node's support ends in evidence
+
+```
+// Every claim in the safety argument is backed by evidence in the end, and none by itself
+forall g in descendants(Goal): supported(g, SupportedBy, Solution, SupportRef->Ref)
+```
+
+A node is supported when it is `Evidence`, or something is given in its support and **all** of that is
+supported too. A `Connection` leads from its `src` to its `dst`. The last part is optional: a
+`Reference` stands for the node its pointer names, which may be in another model below the scope.
+A claim with nothing below it, a connection that leads nowhere, and a circle all break the rule. The
+check names the node where the support breaks off, not every claim above it.
+
 ### Graph Functions
 
 Reachability depends on your domain's connectivity pattern. We provide domain-aware functions:

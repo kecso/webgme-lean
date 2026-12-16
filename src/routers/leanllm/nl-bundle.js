@@ -5,6 +5,9 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
 var __commonJS = (cb, mod) => function __require() {
   return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
@@ -29,6 +32,1106 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/nl/domain-context.ts
+var domain_context_exports = {};
+__export(domain_context_exports, {
+  createDomainContext: () => createDomainContext,
+  generateCompactContext: () => generateCompactContext
+});
+function createDomainContext(domainDSL) {
+  return {
+    systemPrompt: generateSystemPrompt(domainDSL),
+    syntaxReference: generateSyntaxReference(),
+    typeDescriptions: generateTypeDescriptions(domainDSL),
+    examples: generateExamples(domainDSL)
+  };
+}
+function generateSystemPrompt(dsl) {
+  const typeNames = dsl.keywords.join(", ");
+  return `You are an expert in formal constraint specification for WebGME domain models.
+Your task is to translate between natural language descriptions and a domain-specific constraint language.
+
+This domain has the following types: ${typeNames}
+
+The constraint language uses first-order logic with quantifiers (forall, exists, one) and supports:
+- Navigation through attributes (node.attrName)
+- Navigation through pointers (node->ptrName) - use arrow notation to avoid ambiguity with attributes
+- Navigation through sets (node[setName])
+- Logical operators (and, or, not, implies)
+- Comparison operators (==, !=, <, <=, >, >=)
+- Built-in functions (count, isEmpty, unique, descendants, supported)
+
+When translating natural language to constraints:
+1. Identify the types and relationships mentioned
+2. Determine if it's a universal (forall) or existential (exists) statement
+3. Introduce every quantifier body with a colon. where is only a filter before that colon
+4. Put parentheses around a quantifier that is used as an expression, including after not
+5. Use descriptive constraint names
+
+When explaining constraints in natural language:
+1. Describe what the constraint enforces in plain English
+2. Explain the severity level (error, warning, info)
+3. Give examples of valid and invalid model configurations`;
+}
+function generateSyntaxReference() {
+  return `## Constraint Language Syntax Reference
+
+### Constraint Structure
+\`\`\`
+constraintset <Name> for <RootType>
+
+// Optional helper functions
+define <funcName>(<params>) = <expression>
+
+constraint <ConstraintName> [severity]
+// Comment describing the constraint
+<expression>
+\`\`\`
+
+### Quantifiers
+\`descendants(<Type>)\` is every \`<Type>\` at any depth below the checked node. Use it unless the description
+says "directly". A bare \`<Type>\` is only the direct children of the checked node, and misses the rest.
+\`descendants(<Type>, m)\` is every \`<Type>\` below one particular node \`m\`.
+The colon starts the body. where is a filter and always comes before the colon. Do not write where in place of the colon.
+
+\`\`\`
+forall <var> in descendants(<Type>): <body>
+exists <var> in descendants(<Type>): <body>
+one <var> in descendants(<Type>): <body>
+forall <var> in descendants(<Type>) where <filter>: <body>
+\`\`\`
+
+\`one\` says that the body holds for exactly one of them. A quantifier ranges over one type: for "an A or a B",
+join two quantifiers with \`or\`.
+
+not, and, or, and implies apply to expressions. A quantifier used as an expression is written in parentheses,
+on both sides of and, or and implies.
+
+\`\`\`
+forall init in descendants(InitState):
+  not (exists trans in descendants(Transition): trans->dst == init)
+
+forall x in descendants(Item):
+  (exists a in descendants(First): a->target == x) or (exists b in descendants(Second): b->target == x)
+\`\`\`
+
+Do not write \`not exists\` or \`forall init in InitState where\` when the next part is the body.
+
+### Operators
+- Logical: \`and\`, \`or\`, \`not\`, \`implies\`
+- Comparison: \`==\`, \`!=\`, \`<\`, \`<=\`, \`>\`, \`>=\`
+- Membership: \`in\`
+
+### Navigation
+- Attribute: \`node.attributeName\` (e.g., \`state.name\`)
+- Pointer: \`node->pointerName\` (e.g., \`transition->source\`) - always use arrow notation
+- Set: \`node[setName]\` (e.g., \`container[members]\`)
+- Children: \`node.children\`
+- Parent: \`node.parent\`
+
+Note: Dot notation (.) is reserved for attributes only. Use arrow notation (->) for pointers
+to avoid ambiguity when attribute and pointer names might clash.
+
+### Built-in Functions
+- \`count(collection)\` - Number of elements
+- \`isEmpty(collection)\` - Check if empty
+- \`unique(collection, attr)\` - Attribute values are unique, as in \`unique(descendants(Item), code)\`
+- \`supported(node, Connection, End)\` - Every chain of Connection objects (which have \`src\` and \`dst\`
+  pointers) that starts at node leads on until it reaches an End, and none runs in a circle. Use it for
+  "is backed by", "ends in", "leads to in the end". When a reference object stands for the node its
+  pointer names, add it: \`supported(node, Connection, End, Reference->pointer)\`
+
+### Severity Levels
+- \`[error]\` - Model is invalid if constraint fails
+- \`[warning]\` - Model may have issues
+- \`[info]\` - Informational check`;
+}
+function generateTypeDescriptions(dsl) {
+  const lines = ["## Domain Types"];
+  for (const typeDef of dsl.typeDefinitions) {
+    lines.push("");
+    lines.push(`### ${typeDef.name}`);
+    if (typeDef.baseType) {
+      lines.push(`Extends: ${typeDef.baseType}`);
+    }
+    if (typeDef.attributes.length > 0) {
+      lines.push("");
+      lines.push("**Attributes:**");
+      for (const attr of typeDef.attributes) {
+        lines.push(`- \`${attr.name}\` (${attr.type})`);
+      }
+    }
+    if (typeDef.pointers.length > 0) {
+      lines.push("");
+      lines.push("**Pointers (\u2192):**");
+      for (const ptr of typeDef.pointers) {
+        const optStr = ptr.optional ? " (optional)" : " (required)";
+        lines.push(`- \`${ptr.name}\` \u2192 ${ptr.targetTypes.join(" | ")}${optStr}`);
+      }
+    }
+    if (typeDef.sets.length > 0) {
+      lines.push("");
+      lines.push("**Sets:**");
+      for (const set of typeDef.sets) {
+        lines.push(`- \`${set.name}\`: collection of ${set.memberTypes.join(" | ")}`);
+      }
+    }
+    if (typeDef.containments.length > 0) {
+      lines.push("");
+      lines.push("**Can contain:**");
+      for (const cont of typeDef.containments) {
+        const cardStr = cont.max === null ? `${cont.min}..*` : `${cont.min}..${cont.max}`;
+        lines.push(`- ${cont.childType} [${cardStr}]`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+function generateExamples(dsl) {
+  const examples = ["## Example Constraints"];
+  if (dsl.typeDefinitions.length > 0) {
+    const firstType = dsl.typeDefinitions[0];
+    const typeName = firstType.name;
+    examples.push("");
+    examples.push("### Uniqueness Constraint");
+    examples.push('**Natural Language:** "Every ' + typeName.toLowerCase() + ' must have a unique name"');
+    examples.push("**Constraint:**");
+    examples.push("```");
+    examples.push(`constraint Unique${typeName}Names [error]`);
+    examples.push(`forall e1 in descendants(${typeName}):`);
+    examples.push(`  forall e2 in descendants(${typeName}) where e1.name == e2.name:`);
+    examples.push("    e1 == e2");
+    examples.push("```");
+    if (firstType.attributes.length > 0) {
+      const attr = firstType.attributes[0];
+      examples.push("");
+      examples.push("### Attribute Constraint");
+      examples.push(`**Natural Language:** "Every ${typeName.toLowerCase()} must have a non-empty ${attr.name}"`);
+      examples.push("**Constraint:**");
+      examples.push("```");
+      examples.push(`constraint ${typeName}Has${capitalize(attr.name)} [error]`);
+      examples.push(`forall e in descendants(${typeName}): e.${attr.name} != ""`);
+      examples.push("```");
+    }
+    if (firstType.pointers.length > 0) {
+      const ptr = firstType.pointers[0];
+      examples.push("");
+      examples.push("### Pointer Constraint");
+      examples.push(`**Natural Language:** "Every ${typeName.toLowerCase()} must have its ${ptr.name} pointer set"`);
+      examples.push("**Constraint:**");
+      examples.push("```");
+      examples.push(`constraint ${typeName}Has${capitalize(ptr.name)} [error]`);
+      examples.push(`forall e in descendants(${typeName}): e->${ptr.name} != null`);
+      examples.push("```");
+    }
+    examples.push("");
+    examples.push("### Existence Constraint");
+    examples.push(`**Natural Language:** "There must be at least one ${typeName.toLowerCase()}"`);
+    examples.push("**Constraint:**");
+    examples.push("```");
+    examples.push(`constraint ${typeName}Exists [error]`);
+    examples.push(`exists e in descendants(${typeName}): true`);
+    examples.push("```");
+  }
+  return examples.join("\n");
+}
+function capitalize(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function generateCompactContext(dsl) {
+  const ctx = createDomainContext(dsl);
+  return [
+    ctx.systemPrompt,
+    "",
+    ctx.typeDescriptions,
+    "",
+    ctx.syntaxReference,
+    "",
+    ctx.examples
+  ].join("\n");
+}
+var init_domain_context = __esm({
+  "src/nl/domain-context.ts"() {
+    "use strict";
+  }
+});
+
+// src/common/leanFix.js
+var require_leanFix = __commonJS({
+  "src/common/leanFix.js"(exports2, module2) {
+    "use strict";
+    (function(root2, factory) {
+      if (typeof module2 === "object" && module2 && module2.exports) {
+        module2.exports = factory();
+      } else if (typeof define === "function" && define.amd) {
+        define([], factory);
+      }
+    })(exports2, function() {
+      "use strict";
+      var WebGMELeanFix = (() => {
+        var __defProp2 = Object.defineProperty;
+        var __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
+        var __getOwnPropNames2 = Object.getOwnPropertyNames;
+        var __hasOwnProp2 = Object.prototype.hasOwnProperty;
+        var __export2 = (target, all) => {
+          for (var name in all)
+            __defProp2(target, name, { get: all[name], enumerable: true });
+        };
+        var __copyProps2 = (to, from, except, desc) => {
+          if (from && typeof from === "object" || typeof from === "function") {
+            for (let key of __getOwnPropNames2(from))
+              if (!__hasOwnProp2.call(to, key) && key !== except)
+                __defProp2(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc2(from, key)) || desc.enumerable });
+          }
+          return to;
+        };
+        var __toCommonJS2 = (mod) => __copyProps2(__defProp2({}, "__esModule", { value: true }), mod);
+        var leanFix_exports = {};
+        __export2(leanFix_exports, {
+          LEAN_RESERVED: () => LEAN_RESERVED,
+          LeanNameError: () => LeanNameError,
+          assertUserName: () => assertUserName2,
+          conceptKeys: () => conceptKeys,
+          ctorIdent: () => ctorIdent2,
+          derivedIdent: () => derivedIdent2,
+          generateDomainDSL: () => generateDomainDSL2,
+          generateLeanTypes: () => generateLeanTypes,
+          isLeanNameable: () => isLeanNameable,
+          leanAtom: () => leanAtom2,
+          parentProjection: () => parentProjection2
+        });
+        var LEAN_RESERVED = /* @__PURE__ */ new Set([
+          "abbrev",
+          "at",
+          "attribute",
+          "axiom",
+          "break",
+          "by",
+          "calc",
+          "catch",
+          "class",
+          "continue",
+          "decreasing_by",
+          "def",
+          "deriving",
+          "do",
+          "elab",
+          "else",
+          "end",
+          "example",
+          "exists",
+          "export",
+          "extends",
+          "false",
+          "finally",
+          "for",
+          "forall",
+          "from",
+          "fun",
+          "have",
+          "hiding",
+          "if",
+          "import",
+          "in",
+          "include",
+          "inductive",
+          "infix",
+          "infixl",
+          "infixr",
+          "instance",
+          "let",
+          "local",
+          "macro",
+          "macro_rules",
+          "match",
+          "mut",
+          "mutual",
+          "namespace",
+          "nofun",
+          "nomatch",
+          "noncomputable",
+          "nonrec",
+          "notation",
+          "omit",
+          "opaque",
+          "open",
+          "partial",
+          "postfix",
+          "prefix",
+          "private",
+          "protected",
+          "Prop",
+          "public",
+          "renaming",
+          "return",
+          "scoped",
+          "section",
+          "set_option",
+          "show",
+          "Sort",
+          "structure",
+          "suffices",
+          "syntax",
+          "termination_by",
+          "then",
+          "theorem",
+          "true",
+          "try",
+          "Type",
+          "universe",
+          "unless",
+          "unsafe",
+          "variable",
+          "where",
+          "with"
+        ]);
+        var PLAIN = /^[A-Za-z_][A-Za-z0-9_']*$/;
+        var UNQUOTABLE = /[«»\u0000-\u001f\u007f]/;
+        var LeanNameError = class extends Error {
+          constructor(message) {
+            super(message);
+            this.name = "LeanNameError";
+          }
+        };
+        function isLeanNameable(raw) {
+          return typeof raw === "string" && raw.length > 0 && !UNQUOTABLE.test(raw);
+        }
+        function leanAtom2(raw) {
+          if (!isLeanNameable(raw)) {
+            throw new LeanNameError(
+              `Lean cannot name ${JSON.stringify(raw)}: a name must be non-empty and contain no \xAB, \xBB or control characters.`
+            );
+          }
+          if (PLAIN.test(raw) && !LEAN_RESERVED.has(raw)) {
+            return raw;
+          }
+          return `\xAB${raw}\xBB`;
+        }
+        function ctorIdent2(conceptKey) {
+          return leanAtom2(`c${conceptKey}`);
+        }
+        function parentProjection2(baseKey) {
+          return leanAtom2(`to${baseKey}`);
+        }
+        function derivedIdent2(...parts) {
+          return leanAtom2(parts.join(""));
+        }
+        function assertUserName2(raw, what) {
+          if (!isLeanNameable(raw)) {
+            leanAtom2(raw);
+          }
+          if (raw.startsWith("_")) {
+            throw new LeanNameError(
+              `${what} ${JSON.stringify(raw)} starts with "_", which is reserved for generated Lean names.`
+            );
+          }
+        }
+        function guidHex(guid) {
+          return String(guid || "").replace(/-/g, "").toLowerCase();
+        }
+        function conceptKeys(entries) {
+          const keys2 = /* @__PURE__ */ new Map();
+          const byName = /* @__PURE__ */ new Map();
+          for (const entry of entries) {
+            assertUserName2(entry.name, "Concept name");
+            const group = byName.get(entry.name) || [];
+            group.push(entry);
+            byName.set(entry.name, group);
+          }
+          for (const [name, group] of byName) {
+            if (group.length === 1) {
+              keys2.set(group[0].path, name);
+              continue;
+            }
+            const byFqn = /* @__PURE__ */ new Map();
+            for (const entry of group) {
+              const fqn = entry.fullyQualifiedName || name;
+              const same = byFqn.get(fqn) || [];
+              same.push(entry);
+              byFqn.set(fqn, same);
+            }
+            for (const [fqn, same] of byFqn) {
+              if (same.length === 1) {
+                keys2.set(same[0].path, fqn);
+                continue;
+              }
+              const short = same.map((entry) => guidHex(entry.guid).slice(0, 8));
+              const width = new Set(short).size === same.length && short.every(Boolean) ? 8 : 32;
+              for (const entry of same) {
+                const hex = guidHex(entry.guid).slice(0, width);
+                if (!hex) {
+                  throw new LeanNameError(`Concept ${fqn} at ${entry.path} shares its name and has no GUID to tell it apart.`);
+                }
+                keys2.set(entry.path, `${fqn}#${hex}`);
+              }
+            }
+          }
+          const owners = /* @__PURE__ */ new Map();
+          for (const [path, key] of keys2) {
+            leanAtom2(key);
+            const other = owners.get(key);
+            if (other !== void 0) {
+              throw new LeanNameError(`Concepts at ${other} and ${path} both get the key ${JSON.stringify(key)}.`);
+            }
+            owners.set(key, path);
+          }
+          return keys2;
+        }
+        function generateDomainDSL2(metamodel) {
+          const keywords = [];
+          const typeDefinitions = [];
+          const validationRules = [];
+          const leanImports = [
+            "WebGMELean.Core",
+            "WebGMELean.Tactics"
+          ];
+          for (const node of metamodel.nodes) {
+            keywords.push(node.name);
+            const typeDef = generateTypeDefinition2(node);
+            typeDefinitions.push(typeDef);
+            const rules = generateValidationRules2(node);
+            validationRules.push(...rules);
+          }
+          return {
+            name: metamodel.name,
+            mainType: metamodel.rootType,
+            keywords,
+            typeDefinitions,
+            validationRules,
+            leanImports
+          };
+        }
+        function mapAttributeType2(attrType2) {
+          switch (attrType2) {
+            case "string":
+            case "asset":
+              return { type: "string", leanType: "String" };
+            case "integer":
+              return { type: "int", leanType: "Int" };
+            case "float":
+              return { type: "float", leanType: "Float" };
+            case "boolean":
+              return { type: "bool", leanType: "Bool" };
+            default:
+              return { type: "string", leanType: "String" };
+          }
+        }
+        function generateTypeDefinition2(node) {
+          return {
+            name: node.name,
+            baseType: node.baseType,
+            mixins: node.mixins || [],
+            childMin: node.childMin ?? null,
+            childMax: node.childMax ?? null,
+            attributes: node.attributes.map((attr) => {
+              const { type, leanType } = mapAttributeType2(attr.type);
+              return {
+                name: attr.name,
+                type,
+                leanType
+              };
+            }),
+            pointers: node.pointers.map((ptr) => ({
+              name: ptr.name,
+              targetTypes: ptr.targetTypes,
+              optional: ptr.min === 0
+            })),
+            sets: node.sets.map((set) => ({
+              name: set.name,
+              memberTypes: set.memberTypes,
+              min: set.min,
+              max: set.max,
+              members: set.members || []
+            })),
+            containments: node.containments.map((cont) => ({
+              childType: cont.childType,
+              min: cont.min,
+              max: cont.max
+            }))
+          };
+        }
+        function generateValidationRules2(node) {
+          const rules = [];
+          for (const ptr of node.pointers) {
+            if (ptr.min > 0) {
+              rules.push({
+                description: `${node.name}.${ptr.name} must be set`,
+                leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" \u2192 Connectivity.hasPointer n "${ptr.name}"`
+              });
+            }
+            if (ptr.targetTypes.length > 0) {
+              const typeCheck = ptr.targetTypes.map((t) => `target.metaType == "${t}"`).join(" \u2228 ");
+              rules.push({
+                description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(" or ")}`,
+                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          match n.getPointer "${ptr.name}" with
+          | none => true
+          | some targetId => match m.getNode targetId with
+            | none => false
+            | some target => ${typeCheck}`
+              });
+            }
+          }
+          for (const cont of node.containments) {
+            if (cont.min > 0) {
+              rules.push({
+                description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
+                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          Connectivity.countChildrenOfType m n "${cont.childType}" \u2265 ${cont.min}`
+              });
+            }
+            if (cont.max !== null) {
+              rules.push({
+                description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
+                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          Connectivity.countChildrenOfType m n "${cont.childType}" \u2264 ${cont.max}`
+              });
+            }
+          }
+          return rules;
+        }
+        var leanIdent = leanAtom2;
+        function memberIdent(owner, member) {
+          assertUserName2(member, `Member of ${owner}`);
+          return leanAtom2(member);
+        }
+        function techType(name) {
+          return `_${name}`;
+        }
+        function reaches(start, goal, adjacent) {
+          if (start === goal) {
+            return true;
+          }
+          const seen = /* @__PURE__ */ new Set([start]);
+          const stack = [...adjacent.get(start) || []];
+          while (stack.length > 0) {
+            const next = stack.pop();
+            if (next === goal) {
+              return true;
+            }
+            if (seen.has(next)) {
+              continue;
+            }
+            seen.add(next);
+            for (const further of adjacent.get(next) || []) {
+              stack.push(further);
+            }
+          }
+          return false;
+        }
+        function generateLeanTypes(dsl) {
+          const types = dsl.typeDefinitions;
+          const adjacent = /* @__PURE__ */ new Map();
+          for (const type of types) {
+            const targets = [
+              ...type.pointers.flatMap((pointer) => pointer.targetTypes),
+              ...type.sets.flatMap((set) => set.memberTypes)
+            ];
+            adjacent.set(type.name, targets);
+          }
+          const refSums = /* @__PURE__ */ new Map();
+          const targetTypeOf = (owner, targets) => {
+            if (targets.length === 0 || targets.some((target) => reaches(target, owner, adjacent))) {
+              return techType("NodeId");
+            }
+            if (targets.length === 1) {
+              return leanIdent(targets[0]);
+            }
+            const refName = derivedIdent2("_", ...targets, "Ref");
+            refSums.set(refName, targets);
+            return refName;
+          };
+          const toConcept = (type, base) => ({
+            name: type.name,
+            base,
+            mixins: type.mixins || [],
+            childMin: type.childMin ?? null,
+            childMax: type.childMax ?? null,
+            attributes: type.attributes.filter((attribute) => attribute.name !== "name").map((attribute) => ({
+              name: memberIdent(type.name, attribute.name),
+              raw: attribute.name,
+              type: attribute.leanType
+            })),
+            // Every pointer is an Option: WebGME does not enforce a required pointer, and a target outside
+            // the checked model has no value to embed. "Required" is a META rule over `_pointers`.
+            pointers: type.pointers.map((pointer) => ({
+              name: memberIdent(type.name, pointer.name),
+              raw: pointer.name,
+              type: `Option ${targetTypeOf(type.name, pointer.targetTypes)}`,
+              required: !pointer.optional
+            })),
+            sets: type.sets.map((set) => ({
+              name: memberIdent(type.name, set.name),
+              raw: set.name,
+              type: `List ${targetTypeOf(type.name, set.memberTypes)}`,
+              min: set.min,
+              max: set.max,
+              members: set.members || []
+            })),
+            containments: type.containments
+          });
+          const fcoNode = types.find((type) => type.name === "FCO");
+          const fco = fcoNode ? toConcept(fcoNode, null) : {
+            name: "FCO",
+            base: null,
+            mixins: [],
+            childMin: null,
+            childMax: null,
+            attributes: [],
+            pointers: [],
+            sets: [],
+            containments: []
+          };
+          const concepts = types.filter((type) => type.name !== "FCO").map((type) => toConcept(type, type.baseType || "FCO"));
+          const conceptByName = new Map([fco, ...concepts].map((concept) => [concept.name, concept]));
+          const ancestorFields = (concept) => {
+            const names = /* @__PURE__ */ new Set(["name"]);
+            const seen = /* @__PURE__ */ new Set([concept.name]);
+            let current = concept.base ? conceptByName.get(concept.base) : void 0;
+            while (current && !seen.has(current.name)) {
+              seen.add(current.name);
+              for (const field of [...current.attributes, ...current.pointers, ...current.sets]) {
+                names.add(field.raw);
+              }
+              current = current.base ? conceptByName.get(current.base) : void 0;
+            }
+            return names;
+          };
+          for (const concept of concepts) {
+            const inherited = ancestorFields(concept);
+            const own = (field) => !inherited.has(field.raw);
+            concept.attributes = concept.attributes.filter(own);
+            concept.pointers = concept.pointers.filter(own);
+            concept.sets = concept.sets.filter(own);
+          }
+          const lines = [];
+          const namespace = leanIdent(dsl.name || "Domain");
+          lines.push(`namespace ${namespace}`);
+          lines.push("");
+          lines.push(`structure ${techType("NodeId")} where`);
+          lines.push("  path : String");
+          lines.push("  deriving DecidableEq, Repr");
+          lines.push("");
+          lines.push(`class ${techType("Contained")} (parent child : Type) where`);
+          lines.push("  children : parent \u2192 List child");
+          lines.push("");
+          const emitted = /* @__PURE__ */ new Set(["FCO"]);
+          const pending = new Set(concepts.map((concept) => concept.name));
+          const ordered = [];
+          while (pending.size > 0) {
+            let progressed = false;
+            for (const concept of concepts) {
+              if (!pending.has(concept.name)) {
+                continue;
+              }
+              const needed = [...concept.pointers, ...concept.sets].map((field) => field.type.replace(/^(Option |List )/, "")).filter((typeName) => concepts.some((other) => leanIdent(other.name) === typeName));
+              if (concept.base) {
+                needed.push(leanIdent(concept.base));
+              }
+              if (needed.every((typeName) => emitted.has(typeName))) {
+                ordered.push(concept);
+                pending.delete(concept.name);
+                emitted.add(leanIdent(concept.name));
+                progressed = true;
+              }
+            }
+            if (!progressed) {
+              ordered.push(...concepts.filter((concept) => pending.has(concept.name)));
+              break;
+            }
+          }
+          const emitStructure = (concept) => {
+            const owner = leanIdent(concept.name);
+            const parent = concept.base ? leanIdent(concept.base) : null;
+            const fields = [];
+            if (!parent) {
+              fields.push(`  _id : ${techType("NodeId")}`);
+              fields.push(`  _type : ${techType("Type")}`);
+              fields.push("  name : String");
+              fields.push(`  _containment : List ${techType("NodeId")}`);
+              fields.push(`  _parent : Option ${techType("NodeId")}`);
+              fields.push(`  _pointers : List (String \xD7 ${techType("NodeId")})`);
+            }
+            for (const attribute of concept.attributes) {
+              fields.push(`  ${attribute.name} : ${attribute.type}`);
+            }
+            for (const pointer of concept.pointers) {
+              fields.push(`  ${pointer.name} : ${pointer.type}`);
+            }
+            for (const set of concept.sets) {
+              fields.push(`  ${set.name} : ${set.type}`);
+            }
+            if (parent && fields.length === 0) {
+              lines.push(`structure ${owner} extends ${parent} deriving Repr`);
+            } else if (parent) {
+              lines.push(`structure ${owner} extends ${parent} where`);
+              lines.push(...fields);
+              lines.push("  deriving Repr");
+            } else {
+              lines.push(`structure ${owner} where`);
+              lines.push(...fields);
+              lines.push("  deriving Repr");
+            }
+            lines.push("");
+            lines.push(`instance : BEq ${owner} where`);
+            lines.push("  beq a b := a._id == b._id");
+            lines.push("");
+            if (parent) {
+              lines.push(`instance : Coe ${owner} ${parent} where`);
+              lines.push(`  coe := ${owner}.${parentProjection2(concept.base)}`);
+              lines.push("");
+            }
+          };
+          const byName = /* @__PURE__ */ new Map();
+          for (const concept of [fco, ...concepts]) {
+            byName.set(concept.name, concept);
+          }
+          const related = (concept, mixins) => {
+            const found = [];
+            const queue = [concept];
+            const guard = /* @__PURE__ */ new Set();
+            while (queue.length > 0) {
+              const current = queue.shift();
+              if (guard.has(current.name)) {
+                continue;
+              }
+              guard.add(current.name);
+              found.push(current);
+              if (current.base) {
+                const base = byName.get(current.base);
+                if (base) {
+                  queue.push(base);
+                }
+              }
+              if (mixins) {
+                for (const mixinName of current.mixins) {
+                  const mixin = byName.get(mixinName);
+                  if (mixin) {
+                    queue.push(mixin);
+                  }
+                }
+              }
+            }
+            return found;
+          };
+          const effectiveContainments = (concept) => {
+            const seen = /* @__PURE__ */ new Set();
+            const rules = [];
+            for (const current of related(concept, true)) {
+              for (const rule of current.containments) {
+                if (!rule.childType || seen.has(rule.childType)) {
+                  continue;
+                }
+                seen.add(rule.childType);
+                rules.push(rule);
+              }
+            }
+            return rules;
+          };
+          const typeClosure = (name) => {
+            const start = byName.get(name);
+            return start ? related(start, true).map((concept) => concept.name) : [name];
+          };
+          const effectivePointers = (concept) => {
+            const seen = /* @__PURE__ */ new Set();
+            const pointers = [];
+            for (const current of related(concept, false)) {
+              for (const pointer of current.pointers) {
+                if (seen.has(pointer.name)) {
+                  continue;
+                }
+                seen.add(pointer.name);
+                pointers.push(pointer);
+              }
+            }
+            return pointers;
+          };
+          const effectiveSets = (concept) => {
+            const seen = /* @__PURE__ */ new Set();
+            const sets = [];
+            for (const current of related(concept, false)) {
+              for (const set of current.sets) {
+                if (seen.has(set.name)) {
+                  continue;
+                }
+                seen.add(set.name);
+                sets.push(set);
+              }
+            }
+            return sets;
+          };
+          const childBounds = (concept) => {
+            let min = null;
+            let max = null;
+            for (const current of related(concept, true)) {
+              if (min === null && current.childMin != null) {
+                min = current.childMin;
+              }
+              if (max === null && current.childMax != null) {
+                max = current.childMax;
+              }
+            }
+            return { min, max };
+          };
+          const span = (min, max) => {
+            const low = min != null && min > 0 ? String(min) : "*";
+            const high = max != null ? String(max) : "*";
+            return `${low}..${high}`;
+          };
+          const comparison = (countExpr, min, max) => {
+            const low = min != null && min > 0;
+            const high = max != null;
+            if (low && high) {
+              return `(let n := ${countExpr}; n \u2265 ${min} && n \u2264 ${max})`;
+            }
+            if (low) {
+              return `${countExpr} \u2265 ${min}`;
+            }
+            if (high) {
+              return `${countExpr} \u2264 ${max}`;
+            }
+            return null;
+          };
+          const emitRule = (name, owner, needsResolve, comment, body) => {
+            const resolveArg = needsResolve ? ` (resolve : ${techType("NodeId")} \u2192 Option ${techType("Type")})` : "";
+            lines.push(`-- ${comment}`);
+            lines.push(`def ${name} (m : ${owner})${resolveArg} : Bool :=`);
+            lines.push(`  ${body}`);
+            lines.push("");
+          };
+          const memberCount = (set, memberType) => {
+            const element = set.type.replace(/^List /, "");
+            const want = `.${ctorIdent2(memberType)}`;
+            if (element === techType("NodeId")) {
+              return {
+                expr: `countOfType m.${set.name} ${want} resolve`,
+                needsResolve: true
+              };
+            }
+            if (refSums.has(element)) {
+              return {
+                expr: `countWhere m.${set.name} ${element}.typeOf ${want}`,
+                needsResolve: false
+              };
+            }
+            return {
+              expr: `countWhere m.${set.name} (fun item => item._type) ${want}`,
+              needsResolve: false
+            };
+          };
+          const emitBounds = (concept) => {
+            const owner = leanIdent(concept.name);
+            const fcoView = owner === "FCO" ? "m" : "m.toFCO";
+            emitRule(
+              derivedIdent2("_", concept.name, "_child_type"),
+              owner,
+              true,
+              `Every child of ${owner} has a type ${owner} may contain.`,
+              `childrenAllowed ${fcoView} resolve`
+            );
+            for (const child of effectiveContainments(concept)) {
+              const childName = leanIdent(child.childType);
+              const body = comparison(
+                `countOfType m._containment .${ctorIdent2(child.childType)} resolve`,
+                child.min,
+                child.max
+              );
+              if (!body) {
+                continue;
+              }
+              emitRule(
+                derivedIdent2("_", concept.name, "_", child.childType, "_child_cardinality"),
+                owner,
+                true,
+                `${owner} contains ${span(child.min, child.max)} ${childName}.`,
+                body
+              );
+            }
+            const totals = childBounds(concept);
+            const totalBody = comparison("m._containment.length", totals.min, totals.max);
+            if (totalBody) {
+              emitRule(
+                derivedIdent2("_", concept.name, "_child_cardinality"),
+                owner,
+                false,
+                `${owner} contains ${span(totals.min, totals.max)} children.`,
+                totalBody
+              );
+            }
+            for (const pointer of effectivePointers(concept)) {
+              if (!pointer.required) {
+                continue;
+              }
+              emitRule(
+                derivedIdent2("_", concept.name, "_", pointer.raw, "_required"),
+                owner,
+                false,
+                `${pointer.name} of ${owner} is set (the META requires it).`,
+                `m._pointers.any fun p => p.1 == ${JSON.stringify(pointer.raw)}`
+              );
+            }
+            for (const set of effectiveSets(concept)) {
+              const total = comparison(`(m.${set.name}).length`, set.min ?? null, set.max ?? null);
+              if (total) {
+                emitRule(
+                  derivedIdent2("_", concept.name, "_", set.raw, "_member_cardinality"),
+                  owner,
+                  false,
+                  `${set.name} of ${owner} has ${span(set.min ?? null, set.max ?? null)} members.`,
+                  total
+                );
+              }
+              for (const member of set.members || []) {
+                const counted = memberCount(set, member.memberType);
+                const body = comparison(counted.expr, member.min, member.max);
+                if (!body) {
+                  continue;
+                }
+                const memberName = leanIdent(member.memberType);
+                emitRule(
+                  derivedIdent2("_", concept.name, "_", set.raw, "_", member.memberType, "_member_cardinality"),
+                  owner,
+                  counted.needsResolve,
+                  `${set.name} of ${owner} has ${span(member.min, member.max)} ${memberName} members.`,
+                  body
+                );
+              }
+            }
+          };
+          const emitConcept = (concept) => {
+            const typeName = leanIdent(concept.name);
+            lines.push(`-- ${typeName} definitions`);
+            emitStructure(concept);
+            emitted.add(typeName);
+          };
+          const emitMetaRules = () => {
+            const allConcepts = [fco, ...concepts];
+            lines.push("def ancestors : _Type \u2192 List _Type");
+            for (const concept of allConcepts) {
+              const closure = typeClosure(concept.name).map((name) => `.${ctorIdent2(name)}`);
+              lines.push(`  | .${ctorIdent2(concept.name)} => [${closure.join(", ")}]`);
+            }
+            lines.push("");
+            lines.push("def isA (child parent : _Type) : Bool :=");
+            lines.push("  (ancestors child).contains parent");
+            lines.push("");
+            lines.push("def allowed (parent child : _Type) : Bool :=");
+            lines.push("  match parent with");
+            let holdsNothing = false;
+            for (const concept of allConcepts) {
+              const rules = effectiveContainments(concept);
+              if (rules.length === 0) {
+                holdsNothing = true;
+                continue;
+              }
+              const checks = rules.map((rule) => `isA child .${ctorIdent2(rule.childType)}`);
+              lines.push(`  | .${ctorIdent2(concept.name)} => ${checks.join(" || ")}`);
+            }
+            if (holdsNothing) {
+              lines.push("  | _ => false");
+            }
+            lines.push("");
+            lines.push("def countOfType (ids : List _NodeId) (want : _Type) (resolve : _NodeId \u2192 Option _Type) : Nat :=");
+            lines.push("  ids.foldl (fun acc id =>");
+            lines.push("    match resolve id with");
+            lines.push("    | some t => if isA t want then acc + 1 else acc");
+            lines.push("    | none => acc) 0");
+            lines.push("");
+            lines.push("def countWhere {\u03B1 : Type} (items : List \u03B1) (typeOf : \u03B1 \u2192 _Type) (want : _Type) : Nat :=");
+            lines.push("  items.foldl (fun acc item => if isA (typeOf item) want then acc + 1 else acc) 0");
+            lines.push("");
+            lines.push("def childrenAllowed (n : FCO) (resolve : _NodeId \u2192 Option _Type) : Bool :=");
+            lines.push("  n._containment.all fun id =>");
+            lines.push("    match resolve id with");
+            lines.push("    | some t => allowed n._type t");
+            lines.push("    | none => false");
+            lines.push("");
+            lines.push("def parentOf (n : FCO) : Option _NodeId :=");
+            lines.push("  n._parent");
+            lines.push("");
+            for (const concept of allConcepts) {
+              emitBounds(concept);
+            }
+          };
+          lines.push(`inductive ${techType("Type")} where`);
+          for (const conceptName of ["FCO", ...ordered.map((concept) => concept.name)]) {
+            lines.push(`  | ${ctorIdent2(conceptName)}`);
+          }
+          lines.push("  deriving DecidableEq, Repr");
+          lines.push("");
+          emitted.clear();
+          emitConcept(fco);
+          const waiting = new Map(ordered.map((concept) => [leanIdent(concept.name), concept]));
+          const structReady = (typeName) => !waiting.has(typeName);
+          while (waiting.size > 0) {
+            let progressed = false;
+            for (const [typeName, concept] of waiting) {
+              if (concept.base && !structReady(leanIdent(concept.base))) {
+                continue;
+              }
+              const fieldTypes = [...concept.pointers, ...concept.sets].map((field) => field.type.replace(/^(?:Option |List )/, "")).filter((name) => waiting.has(name) || refSums.has(name));
+              const blocked = fieldTypes.some((name) => {
+                if (refSums.has(name)) {
+                  return !emitted.has(name);
+                }
+                return !structReady(name) && waiting.has(name);
+              });
+              const needsRef = fieldTypes.some((name) => refSums.has(name) && !emitted.has(name));
+              if (blocked || needsRef) {
+                continue;
+              }
+              emitConcept(concept);
+              waiting.delete(typeName);
+              progressed = true;
+            }
+            if (!progressed) {
+              for (const [refType, members] of refSums) {
+                if (emitted.has(refType)) {
+                  continue;
+                }
+                if (members.some((member) => waiting.has(leanIdent(member)))) {
+                  continue;
+                }
+                lines.push(`inductive ${refType} where`);
+                for (const member of members) {
+                  lines.push(`  | ${ctorIdent2(member)} : ${leanIdent(member)} \u2192 ${refType}`);
+                }
+                lines.push("  deriving Repr");
+                lines.push("");
+                lines.push(`def ${refType}._id : ${refType} \u2192 ${techType("NodeId")}`);
+                for (const member of members) {
+                  lines.push(`  | .${ctorIdent2(member)} node => node._id`);
+                }
+                lines.push("");
+                lines.push(`def ${refType}.typeOf : ${refType} \u2192 ${techType("Type")}`);
+                for (const member of members) {
+                  lines.push(`  | .${ctorIdent2(member)} node => node._type`);
+                }
+                lines.push("");
+                lines.push(`instance : BEq ${refType} where`);
+                lines.push("  beq a b := a._id == b._id");
+                lines.push("");
+                emitted.add(refType);
+                progressed = true;
+              }
+            }
+            if (!progressed) {
+              for (const concept of waiting.values()) {
+                emitConcept(concept);
+              }
+              break;
+            }
+          }
+          emitMetaRules();
+          return lines.join("\n");
+        }
+        return __toCommonJS2(leanFix_exports);
+      })();
+      return WebGMELeanFix;
+    });
+  }
+});
 
 // src/common/constraintCheck.js
 var require_constraintCheck = __commonJS({
@@ -61,21 +1164,27 @@ var require_constraintCheck = __commonJS({
       "||": true,
       "=>": true
     };
+    var leanFix;
     var DEFAULT_SCOPE = "ROOT";
     var DEFAULT_SET_NAME = "Constraints";
-    var HEADER_NAMED = /constraintset\s+([A-Za-z_]\w*)\s+for\s+[A-Za-z_]\w*/;
-    var HEADER_AT_START = /^[ \t]*constraintset\s+[A-Za-z_]\w*\s+for\s+[A-Za-z_]\w*[ \t]*\r?\n?/;
-    var HEADER_ANYWHERE = /[ \t]*constraintset\s+[A-Za-z_]\w*\s+for\s+[A-Za-z_]\w*[ \t]*\r?\n?/;
+    var SCOPE = "(?:[A-Za-z_]\\w*|\xAB[^\xBB\\n]*\xBB)";
+    var HEADER_NAMED = new RegExp("constraintset\\s+([A-Za-z_]\\w*)\\s+for\\s+" + SCOPE);
+    var HEADER_AT_START = new RegExp("^[ \\t]*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+" + SCOPE + "[ \\t]*\\r?\\n?");
+    var HEADER_ANYWHERE = new RegExp("[ \\t]*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+" + SCOPE + "[ \\t]*\\r?\\n?");
+    function unquote(word) {
+      var text = String(word || "");
+      return text.charAt(0) === "\xAB" && text.charAt(text.length - 1) === "\xBB" ? text.slice(1, -1) : text;
+    }
     function scopeInText(text) {
-      var match = String(text || "").match(/^\s*constraintset\s+[A-Za-z_]\w*\s+for\s+([A-Za-z_]\w*)/m);
-      return match ? match[1] : "";
+      var match = String(text || "").match(new RegExp("^\\s*constraintset\\s+[A-Za-z_]\\w*\\s+for\\s+(" + SCOPE + ")", "m"));
+      return match ? unquote(match[1]) : "";
     }
     function ensureHeader(text, scope) {
       var source = String(text || "").replace(/^\uFEFF/, "");
       var found = source.match(HEADER_NAMED);
       var useScope = scope || scopeInText(source) || DEFAULT_SCOPE;
       var name = found ? found[1] : DEFAULT_SET_NAME;
-      var line = "constraintset " + name + " for " + useScope;
+      var line = "constraintset " + name + " for " + leanFix.leanAtom(useScope);
       var body = source;
       if (HEADER_AT_START.test(source)) {
         body = source.replace(HEADER_AT_START, "");
@@ -170,6 +1279,15 @@ var require_constraintCheck = __commonJS({
           }
           tokens.push({ k: "num", v: Number(text.slice(i, j)), at: i });
           i = j;
+          continue;
+        }
+        if (c === "\xAB") {
+          j = text.indexOf("\xBB", i + 1);
+          if (j === -1 || text.slice(i + 1, j).indexOf("\n") !== -1) {
+            throw fail(i, "A name opened with \xAB is not closed with \xBB on the same line.");
+          }
+          tokens.push({ k: "ident", v: text.slice(i + 1, j), at: i });
+          i = j + 1;
           continue;
         }
         if (/[A-Za-z_]/.test(c)) {
@@ -270,16 +1388,33 @@ var require_constraintCheck = __commonJS({
       return { name, severity, body: this.parseExpr() };
     };
     Parser2.prototype.parseExpr = function() {
-      if (this.at("forall") || this.at("exists")) {
+      if (this.at("forall") || this.at("exists") || this.atOne()) {
         return this.parseQuantifier();
       }
       return this.parseImplies();
     };
+    Parser2.prototype.atOne = function() {
+      var name = this.tokens[this.pos + 1];
+      var within = this.tokens[this.pos + 2];
+      return this.at("ident") && this.peek().v === "one" && !!name && name.k === "ident" && !!within && within.k === "in";
+    };
     Parser2.prototype.parseQuantifier = function() {
-      var quantifier = this.next().k;
+      var quantifier = this.atOne() ? this.next().v : this.next().k;
       var variable = this.expect("ident").v;
       this.expect("in");
       var domain = this.expect("ident").v;
+      var within = "children";
+      var below = null;
+      if (domain === "descendants" && this.at("(")) {
+        this.next();
+        domain = this.expect("ident").v;
+        if (this.at(",")) {
+          this.next();
+          below = this.expect("ident").v;
+        }
+        this.expect(")");
+        within = "descendants";
+      }
       var condition = null;
       if (this.at("where")) {
         this.next();
@@ -291,6 +1426,8 @@ var require_constraintCheck = __commonJS({
         q: quantifier,
         variable,
         domain,
+        within,
+        below,
         condition,
         body: this.parseExpr()
       };
@@ -425,9 +1562,11 @@ var require_constraintCheck = __commonJS({
       checkText: checkText2
     };
     if (typeof module2 === "object" && module2 && module2.exports) {
+      leanFix = require_leanFix();
       module2.exports = api;
     } else if (typeof define === "function" && define.amd) {
-      define([], function() {
+      define(["webgme-lean/leanFix"], function(loaded) {
+        leanFix = loaded;
         return api;
       });
     }
@@ -437,219 +1576,17 @@ var require_constraintCheck = __commonJS({
 // src/routers/leanllm/nl-entry.ts
 var nl_entry_exports = {};
 __export(nl_entry_exports, {
+  createMCPHandler: () => createMCPHandler,
+  crossCheckText: () => crossCheckText,
+  domainNotes: () => domainNotes,
   explainText: () => explainText,
   translateText: () => translateText,
   vocabularyToDSL: () => vocabularyToDSL
 });
 module.exports = __toCommonJS(nl_entry_exports);
 
-// src/nl/domain-context.ts
-function createDomainContext(domainDSL) {
-  return {
-    systemPrompt: generateSystemPrompt(domainDSL),
-    syntaxReference: generateSyntaxReference(),
-    typeDescriptions: generateTypeDescriptions(domainDSL),
-    examples: generateExamples(domainDSL)
-  };
-}
-function generateSystemPrompt(dsl) {
-  const typeNames = dsl.keywords.join(", ");
-  return `You are an expert in formal constraint specification for WebGME domain models.
-Your task is to translate between natural language descriptions and a domain-specific constraint language.
-
-This domain has the following types: ${typeNames}
-
-The constraint language uses first-order logic with quantifiers (forall, exists) and supports:
-- Navigation through attributes (node.attrName)
-- Navigation through pointers (node->ptrName) - use arrow notation to avoid ambiguity with attributes
-- Navigation through sets (node[setName])
-- Logical operators (and, or, not, implies)
-- Comparison operators (==, !=, <, <=, >, >=)
-- Built-in functions (count, isEmpty, all, any, unique, reachableVia, reachableBy, connected, pointingTo)
-
-When translating natural language to constraints:
-1. Identify the types and relationships mentioned
-2. Determine if it's a universal (forall) or existential (exists) statement
-3. Introduce every quantifier body with a colon. where is only a filter before that colon
-4. Put parentheses around a quantifier that is used as an expression, including after not
-5. Use descriptive constraint names
-
-When explaining constraints in natural language:
-1. Describe what the constraint enforces in plain English
-2. Explain the severity level (error, warning, info)
-3. Give examples of valid and invalid model configurations`;
-}
-function generateSyntaxReference() {
-  return `## Constraint Language Syntax Reference
-
-### Constraint Structure
-\`\`\`
-constraintset <Name> for <RootType>
-
-// Optional helper functions
-define <funcName>(<params>) = <expression>
-
-constraint <ConstraintName> [severity]
-// Comment describing the constraint
-<expression>
-\`\`\`
-
-### Quantifiers
-The colon starts the body. where is a filter and always comes before the colon. Do not write where in place of the colon.
-
-\`\`\`
-forall <var> in <Type>: <body>
-exists <var> in <Type>: <body>
-forall <var> in <Type> where <filter>: <body>
-exists <var> in <Type> where <filter>: <body>
-\`\`\`
-
-not, and, or, and implies apply to expressions. A quantifier used as an expression is written in parentheses.
-
-\`\`\`
-forall init in InitState:
-  not (exists trans in Transition:
-    trans->dst == init)
-\`\`\`
-
-Do not write \`not exists\` or \`forall init in InitState where\` when the next part is the body.
-
-### Operators
-- Logical: \`and\`, \`or\`, \`not\`, \`implies\`
-- Comparison: \`==\`, \`!=\`, \`<\`, \`<=\`, \`>\`, \`>=\`
-- Membership: \`in\`
-
-### Navigation
-- Attribute: \`node.attributeName\` (e.g., \`state.name\`)
-- Pointer: \`node->pointerName\` (e.g., \`transition->source\`) - always use arrow notation
-- Set: \`node[setName]\` (e.g., \`container[members]\`)
-- Children: \`node.children\`
-- Parent: \`node.parent\`
-- Siblings: \`node.siblings\`
-
-Note: Dot notation (.) is reserved for attributes only. Use arrow notation (->) for pointers
-to avoid ambiguity when attribute and pointer names might clash.
-
-### Built-in Functions
-- \`count(collection)\` - Number of elements
-- \`isEmpty(collection)\` - Check if empty
-- \`all(collection, predicate)\` - All elements satisfy predicate
-- \`any(collection, predicate)\` - Some element satisfies predicate
-- \`unique(collection, attr)\` - Attribute values are unique
-- \`reachableVia(src, dst, ConnType, "srcPtr", "dstPtr")\` - Path exists through connection objects
-- \`reachableBy(src, dst, "ptrName")\` - Path exists via pointer chain
-- \`connected(a, b, "ptrName")\` - Direct connection exists
-- \`pointingTo(node, Type, "ptrName")\` - Find nodes whose pointer targets this node
-
-### Severity Levels
-- \`[error]\` - Model is invalid if constraint fails
-- \`[warning]\` - Model may have issues
-- \`[info]\` - Informational check`;
-}
-function generateTypeDescriptions(dsl) {
-  const lines = ["## Domain Types"];
-  for (const typeDef of dsl.typeDefinitions) {
-    lines.push("");
-    lines.push(`### ${typeDef.name}`);
-    if (typeDef.baseType) {
-      lines.push(`Extends: ${typeDef.baseType}`);
-    }
-    if (typeDef.attributes.length > 0) {
-      lines.push("");
-      lines.push("**Attributes:**");
-      for (const attr of typeDef.attributes) {
-        lines.push(`- \`${attr.name}\` (${attr.type})`);
-      }
-    }
-    if (typeDef.pointers.length > 0) {
-      lines.push("");
-      lines.push("**Pointers (\u2192):**");
-      for (const ptr of typeDef.pointers) {
-        const optStr = ptr.optional ? " (optional)" : " (required)";
-        lines.push(`- \`${ptr.name}\` \u2192 ${ptr.targetTypes.join(" | ")}${optStr}`);
-      }
-    }
-    if (typeDef.sets.length > 0) {
-      lines.push("");
-      lines.push("**Sets:**");
-      for (const set of typeDef.sets) {
-        lines.push(`- \`${set.name}\`: collection of ${set.memberTypes.join(" | ")}`);
-      }
-    }
-    if (typeDef.containments.length > 0) {
-      lines.push("");
-      lines.push("**Can contain:**");
-      for (const cont of typeDef.containments) {
-        const cardStr = cont.max === null ? `${cont.min}..*` : `${cont.min}..${cont.max}`;
-        lines.push(`- ${cont.childType} [${cardStr}]`);
-      }
-    }
-  }
-  return lines.join("\n");
-}
-function generateExamples(dsl) {
-  const examples = ["## Example Constraints"];
-  if (dsl.typeDefinitions.length > 0) {
-    const firstType = dsl.typeDefinitions[0];
-    const typeName = firstType.name;
-    examples.push("");
-    examples.push("### Uniqueness Constraint");
-    examples.push('**Natural Language:** "Every ' + typeName.toLowerCase() + ' must have a unique name"');
-    examples.push("**Constraint:**");
-    examples.push("```");
-    examples.push(`constraint Unique${typeName}Names [error]`);
-    examples.push(`forall e1 in ${typeName}:`);
-    examples.push(`  forall e2 in ${typeName} where e1.name == e2.name:`);
-    examples.push("    e1 == e2");
-    examples.push("```");
-    if (firstType.attributes.length > 0) {
-      const attr = firstType.attributes[0];
-      examples.push("");
-      examples.push("### Attribute Constraint");
-      examples.push(`**Natural Language:** "Every ${typeName.toLowerCase()} must have a non-empty ${attr.name}"`);
-      examples.push("**Constraint:**");
-      examples.push("```");
-      examples.push(`constraint ${typeName}Has${capitalize(attr.name)} [error]`);
-      examples.push(`forall e in ${typeName}: e.${attr.name} != ""`);
-      examples.push("```");
-    }
-    if (firstType.pointers.length > 0) {
-      const ptr = firstType.pointers[0];
-      examples.push("");
-      examples.push("### Pointer Constraint");
-      examples.push(`**Natural Language:** "Every ${typeName.toLowerCase()} must have its ${ptr.name} pointer set"`);
-      examples.push("**Constraint:**");
-      examples.push("```");
-      examples.push(`constraint ${typeName}Has${capitalize(ptr.name)} [error]`);
-      examples.push(`forall e in ${typeName}: e->${ptr.name} != null`);
-      examples.push("```");
-    }
-    examples.push("");
-    examples.push("### Existence Constraint");
-    examples.push(`**Natural Language:** "There must be at least one ${typeName.toLowerCase()}"`);
-    examples.push("**Constraint:**");
-    examples.push("```");
-    examples.push(`constraint ${typeName}Exists [error]`);
-    examples.push(`exists e in ${typeName}: true`);
-    examples.push("```");
-  }
-  return examples.join("\n");
-}
-function capitalize(s) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-function generateCompactContext(dsl) {
-  const ctx = createDomainContext(dsl);
-  return [
-    ctx.systemPrompt,
-    "",
-    ctx.typeDescriptions,
-    "",
-    ctx.syntaxReference,
-    "",
-    ctx.examples
-  ].join("\n");
-}
+// src/nl/constraint-explainer.ts
+init_domain_context();
 
 // node_modules/lodash-es/_freeGlobal.js
 var freeGlobal = typeof global == "object" && global && global.Object === Object && global;
@@ -2016,8 +2953,8 @@ var Promise2 = getNative_default(root_default, "Promise");
 var Promise_default = Promise2;
 
 // node_modules/lodash-es/_Set.js
-var Set = getNative_default(root_default, "Set");
-var Set_default = Set;
+var Set2 = getNative_default(root_default, "Set");
+var Set_default = Set2;
 
 // node_modules/lodash-es/_getTag.js
 var mapTag2 = "[object Map]";
@@ -10876,6 +11813,7 @@ Use simple, direct language and concrete examples.`;
 };
 
 // src/nl/nl-translator.ts
+init_domain_context();
 var import_constraintCheck = __toESM(require_constraintCheck());
 var REPAIR_ATTEMPTS = 2;
 function normalizeGeneratedConstraint(source) {
@@ -10948,12 +11886,14 @@ var NLConstraintTranslator = class {
   existingConstraints;
   constraintSetName;
   rootType;
+  check;
   constructor(config) {
     this.domainDSL = config.domainDSL;
     this.llmProvider = config.llmProvider || null;
     this.existingConstraints = config.existingConstraints || "";
     this.constraintSetName = config.constraintSetName || "Constraints";
     this.rootType = config.rootType || config.domainDSL.keywords[0] || "Root";
+    this.check = config.check || (() => []);
   }
   /**
    * Translate a natural language description to a constraint
@@ -10970,6 +11910,7 @@ var NLConstraintTranslator = class {
     try {
       let prompt = this.buildTranslationPrompt(naturalLanguage, context);
       let attempt = 0;
+      let problem = "";
       while (attempt <= REPAIR_ATTEMPTS) {
         const rawOutput = await this.llmProvider.complete(prompt, systemPrompt);
         const parsed = this.parseTranslationResponse(rawOutput);
@@ -10985,6 +11926,10 @@ var NLConstraintTranslator = class {
         }
         const validation = this.validateConstraint(parsed.constraint);
         if (validation.valid) {
+          validation.errors = await this.check(parsed.constraint);
+          validation.valid = validation.errors.length === 0;
+        }
+        if (validation.valid) {
           return {
             success: true,
             constraint: parsed.constraint,
@@ -10995,11 +11940,12 @@ var NLConstraintTranslator = class {
           };
         }
         attempt += 1;
+        problem = validation.errors[0] || "";
         prompt = this.buildRepairPrompt(naturalLanguage, parsed.constraint, validation.errors);
       }
       return {
         success: false,
-        validationErrors: ["That could not be written as a constraint. Try describing it another way."]
+        validationErrors: ["That could not be written as a constraint. Try describing it another way." + (problem ? " The last draft was refused: " + problem : "")]
       };
     } catch (error) {
       return {
@@ -11134,8 +12080,9 @@ forall e1 in ${type} where e1.${attr} == true:
       }
       return { valid: false, errors, warnings };
     }
-    for (const token of lexResult.tokens) {
-      if (token.tokenType.name === "Identifier") {
+    for (const [i, token] of lexResult.tokens.entries()) {
+      const member = i > 0 && [".", "->", "["].includes(lexResult.tokens[i - 1].image);
+      if (token.tokenType.name === "Identifier" && !member) {
         const name = token.image;
         if (name[0] === name[0].toUpperCase() && !this.domainDSL.keywords.includes(name)) {
           const suggestion = this.findSimilarType(name);
@@ -11184,16 +12131,16 @@ Your output MUST be valid constraint syntax that can be parsed. Always respond w
 3. The constraint expression using forall/exists quantifiers
 
 A quantifier body always starts with a colon:
-  forall init in InitState:
+  forall init in descendants(InitState):
     true
 where is only a filter, and it comes before the colon:
-  forall e2 in State where e1.name == e2.name:
+  forall e2 in descendants(State) where e1.name == e2.name:
     e1 == e2
 Never write where where the colon belongs.
 
 not, and, or, and implies take expressions. Put a quantifier in parentheses when it is an expression:
-  forall init in InitState:
-    not (exists trans in Transition:
+  forall init in descendants(InitState):
+    not (exists trans in descendants(Transition):
       trans->dst == init)
 
 Format your response as:
@@ -11209,7 +12156,7 @@ Followed by a brief explanation in natural language.`;
     const problems = errors.length ? errors.map((error) => `- ${error}`).join("\n") : "- The constraint does not parse.";
     return `${generateCompactContext(this.domainDSL)}
 
-The constraint for this description does not parse yet:
+The constraint for this description is not accepted yet:
 
 "${description}"
 
@@ -11233,7 +12180,9 @@ ${this.existingConstraints}
 
 `;
     }
-    prompt += `## Task
+    prompt += `The checked node is a ${this.rootType}. The constraint is about what it contains.
+
+## Task
 Translate the following natural language description into a constraint:
 
 "${nl}"
@@ -11244,7 +12193,7 @@ Remember:
 - Use descriptive constraint names in PascalCase
 - Add a comment explaining the constraint
 - Start each quantifier body with a colon. Use where only to filter, before the colon
-- Wrap a quantifier in parentheses when it is an expression, as in not (exists t in Transition: t->dst == init)
+- Wrap a quantifier in parentheses when it is an expression, as in not (exists t in descendants(Transition): t->dst == init)
 
 Respond with the constraint code block followed by a brief explanation.`;
     return prompt;
@@ -11318,6 +12267,728 @@ Respond with the constraint code block followed by a brief explanation.`;
   }
 };
 
+// src/nl/cross-check.ts
+function domainNotes(constraintSet) {
+  return [...String(constraintSet || "").matchAll(/^[ \t]*\/\/[ \t]*note:[ \t]*(.+?)[ \t]*$/gim)].map((match) => match[1]);
+}
+function bareRule(constraint) {
+  return String(constraint || "").split("\n").filter((line) => !/^\s*(\/\/|constraintset\b)/.test(line)).map((line) => line.replace(/(^|\s)\/\/.*$/, "").replace(/constraint\s+\w+/, "constraint Rule")).join("\n").trim();
+}
+function typesOf(domain, rule) {
+  const byName = new Map(domain.typeDefinitions.map((type) => [type.name, type]));
+  const found = /* @__PURE__ */ new Set();
+  const add = (name) => {
+    const type = name ? byName.get(name) : void 0;
+    if (type && !found.has(type)) {
+      found.add(type);
+      add(type.baseType);
+      (type.mixins || []).forEach(add);
+    }
+  };
+  const words = rule.match(/[A-Za-z_]\w*/g) || [];
+  domain.keywords.filter((name) => rule.includes("\xAB" + name + "\xBB") || words.includes(name)).forEach(add);
+  return [...found];
+}
+function describeType(type) {
+  const list = (items) => items.join(", ") || "none";
+  return type.name + (type.baseType ? ` (a kind of ${type.baseType})` : "") + ": attributes " + list(type.attributes.map((item) => item.name)) + "; pointers " + list(type.pointers.map((item) => item.name + " to " + item.targetTypes.join("/"))) + "; sets " + list(type.sets.map((item) => item.name));
+}
+var SYNTAX = `In this language descendants(T) is the list of every T in the model itself (not of what is inside a T), and descendants(T, x) every T inside x. x.a is an attribute of x, and x.a != "" says that it has a value. x.parent is the element that contains x. x->p is a pointer, x[s] a set. "one" means exactly one that fits the condition, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular; a further Type->p says that a Type on the way stands for what its p points to. A connection points from src to dst.`;
+function crossCheckPrompt(description, constraint, domain, notes) {
+  const rule = bareRule(constraint);
+  return [
+    "Types:\n" + typesOf(domain, rule).map(describeType).join("\n"),
+    SYNTAX + (notes.length ? "\n\nAbout this domain:\n" + notes.map((note) => "- " + note).join("\n") : ""),
+    "Rule:\n" + rule,
+    `Request: "${description}"`,
+    'Does the rule accept and refuse exactly the models the request asks for? Think about which element each side is about, the direction of each connection, and the cases at the edge. Be brief. End with two lines: "REASON: " and one plain sentence about the difference or its absence, then "ANSWER: SAME" or "ANSWER: DIFFERENT".'
+  ].join("\n\n");
+}
+function readCrossCheck(answer) {
+  const verdict = [...String(answer || "").matchAll(/ANSWER:\W*(SAME|DIFFERENT)/gi)].pop();
+  const reason = [...String(answer || "").matchAll(/REASON:\W*(.+)/gi)].pop();
+  return {
+    doubt: verdict ? verdict[1].toUpperCase() === "DIFFERENT" : null,
+    reason: reason ? reason[1].replace(/\W*ANSWER:.*$/i, "").replace(/[*_\s]+$/, "").slice(0, 400) : ""
+  };
+}
+async function crossCheck(input) {
+  return readCrossCheck(await input.complete(
+    crossCheckPrompt(input.description, input.constraint, input.domain, input.notes || [])
+  ));
+}
+
+// src/mcp/constraint-mcp-server.ts
+init_domain_context();
+
+// src/generator/dsl-generator.ts
+function generateDomainDSL(metamodel) {
+  const keywords = [];
+  const typeDefinitions = [];
+  const validationRules = [];
+  const leanImports = [
+    "WebGMELean.Core",
+    "WebGMELean.Tactics"
+  ];
+  for (const node of metamodel.nodes) {
+    keywords.push(node.name);
+    const typeDef = generateTypeDefinition(node);
+    typeDefinitions.push(typeDef);
+    const rules = generateValidationRules(node);
+    validationRules.push(...rules);
+  }
+  return {
+    name: metamodel.name,
+    mainType: metamodel.rootType,
+    keywords,
+    typeDefinitions,
+    validationRules,
+    leanImports
+  };
+}
+function mapAttributeType(attrType2) {
+  switch (attrType2) {
+    case "string":
+    case "asset":
+      return { type: "string", leanType: "String" };
+    case "integer":
+      return { type: "int", leanType: "Int" };
+    case "float":
+      return { type: "float", leanType: "Float" };
+    case "boolean":
+      return { type: "bool", leanType: "Bool" };
+    default:
+      return { type: "string", leanType: "String" };
+  }
+}
+function generateTypeDefinition(node) {
+  return {
+    name: node.name,
+    baseType: node.baseType,
+    mixins: node.mixins || [],
+    childMin: node.childMin ?? null,
+    childMax: node.childMax ?? null,
+    attributes: node.attributes.map((attr) => {
+      const { type, leanType } = mapAttributeType(attr.type);
+      return {
+        name: attr.name,
+        type,
+        leanType
+      };
+    }),
+    pointers: node.pointers.map((ptr) => ({
+      name: ptr.name,
+      targetTypes: ptr.targetTypes,
+      optional: ptr.min === 0
+    })),
+    sets: node.sets.map((set) => ({
+      name: set.name,
+      memberTypes: set.memberTypes,
+      min: set.min,
+      max: set.max,
+      members: set.members || []
+    })),
+    containments: node.containments.map((cont) => ({
+      childType: cont.childType,
+      min: cont.min,
+      max: cont.max
+    }))
+  };
+}
+function generateValidationRules(node) {
+  const rules = [];
+  for (const ptr of node.pointers) {
+    if (ptr.min > 0) {
+      rules.push({
+        description: `${node.name}.${ptr.name} must be set`,
+        leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" \u2192 Connectivity.hasPointer n "${ptr.name}"`
+      });
+    }
+    if (ptr.targetTypes.length > 0) {
+      const typeCheck = ptr.targetTypes.map((t) => `target.metaType == "${t}"`).join(" \u2228 ");
+      rules.push({
+        description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(" or ")}`,
+        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          match n.getPointer "${ptr.name}" with
+          | none => true
+          | some targetId => match m.getNode targetId with
+            | none => false
+            | some target => ${typeCheck}`
+      });
+    }
+  }
+  for (const cont of node.containments) {
+    if (cont.min > 0) {
+      rules.push({
+        description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
+        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          Connectivity.countChildrenOfType m n "${cont.childType}" \u2265 ${cont.min}`
+      });
+    }
+    if (cont.max !== null) {
+      rules.push({
+        description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
+        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
+          Connectivity.countChildrenOfType m n "${cont.childType}" \u2264 ${cont.max}`
+      });
+    }
+  }
+  return rules;
+}
+
+// src/mcp/constraint-mcp-server.ts
+var NOT_COMPILED = {
+  status: "unavailable",
+  errors: [],
+  note: "This server does not run Lean: only the grammar was checked.",
+  meanings: []
+};
+var ConstraintMCPServer = class {
+  domainDSL = null;
+  translator = null;
+  explainer = null;
+  llmProvider = null;
+  serverName;
+  version;
+  compile;
+  crossCheck;
+  existingConstraints;
+  rootType;
+  constructor(config = {}) {
+    this.serverName = config.serverName || "webgme-lean-constraints";
+    this.version = config.version || "1.0.0";
+    this.llmProvider = config.llmProvider || null;
+    this.compile = config.compile || null;
+    this.crossCheck = config.crossCheck || null;
+    this.existingConstraints = config.existingConstraints || "";
+    this.rootType = config.rootType;
+    if (config.domainDSL) {
+      this.setDomainDSL(config.domainDSL);
+    } else if (config.metamodel) {
+      this.setMetamodel(config.metamodel);
+    }
+  }
+  /**
+   * Set the domain DSL directly
+   */
+  setDomainDSL(dsl) {
+    this.domainDSL = dsl;
+    this.initializeServices();
+  }
+  /**
+   * Set domain from metamodel
+   */
+  setMetamodel(metamodel) {
+    this.domainDSL = generateDomainDSL(metamodel);
+    this.initializeServices();
+  }
+  /**
+   * Set the LLM provider
+   */
+  setLLMProvider(provider) {
+    this.llmProvider = provider;
+    this.initializeServices();
+  }
+  initializeServices() {
+    if (this.domainDSL) {
+      this.translator = new NLConstraintTranslator({
+        domainDSL: this.domainDSL,
+        llmProvider: this.llmProvider || void 0,
+        existingConstraints: this.existingConstraints,
+        rootType: this.rootType,
+        check: async (constraint) => (await this.compileDraft(constraint)).errors
+      });
+      this.explainer = new ConstraintExplainer({
+        domainDSL: this.domainDSL,
+        llmProvider: this.llmProvider || void 0
+      });
+    }
+  }
+  // The draft was just compiled by the translator when it is asked for again, so the last answer is kept.
+  last = null;
+  compileDraft(constraint) {
+    if (!this.compile) {
+      return Promise.resolve(NOT_COMPILED);
+    }
+    if (!this.last || this.last.constraint !== constraint) {
+      this.last = { constraint, report: this.compile(constraint) };
+    }
+    return this.last.report;
+  }
+  // Other models' doubts that the rule says what was asked for. Warnings, so a failure here changes nothing else.
+  async doubts(description, constraint) {
+    if (!this.crossCheck || typeof description !== "string" || !description.trim()) {
+      return {};
+    }
+    const answers = await this.crossCheck(description, constraint);
+    const doubts = answers.filter((item) => item.doubt).map((item) => `${item.model}: ${item.reason || "no reason given"}`);
+    return {
+      crossCheck: doubts.length ? "DOUBTED" : answers.some((item) => item.doubt === false) ? "no doubts" : "no answer",
+      doubts: doubts.length ? doubts : void 0,
+      crossCheckNote: doubts.length ? "The rule may say something else than was asked. Show these doubts to the user and let them decide." : void 0
+    };
+  }
+  // What the client is told about a draft: whether Lean compiled it is always part of the answer.
+  async withReport(result, description, note) {
+    const report = result.success && result.constraint ? await this.compileDraft(result.constraint) : null;
+    const success = result.success && !(report && report.errors.length);
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify({
+          success,
+          constraint: result.constraint,
+          name: result.constraintName,
+          severity: result.severity,
+          compiledByLean: !!report && report.status === "compiled",
+          meaningForEveryModel: report && report.meanings.length ? report.meanings : void 0,
+          ...success && result.constraint ? await this.doubts(description, result.constraint) : {},
+          explanation: result.explanation,
+          errors: report && report.errors.length ? report.errors : result.validationErrors,
+          note: [note, report && report.note].filter(Boolean).join(" ") || void 0
+        }, null, 2)
+      }],
+      isError: !success
+    };
+  }
+  /**
+   * Get server info (for MCP initialize)
+   */
+  getServerInfo() {
+    return {
+      name: this.serverName,
+      version: this.version
+    };
+  }
+  /**
+   * List available tools
+   */
+  listTools() {
+    return [
+      {
+        name: "translate_constraint",
+        description: "Translate a natural language description into a formal constraint in the domain-specific constraint language. Use this when you want to create a new constraint from a plain English description.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            description: {
+              type: "string",
+              description: 'Natural language description of the constraint (e.g., "Every state must have a unique name")'
+            },
+            severity: {
+              type: "string",
+              description: "Constraint severity level",
+              enum: ["error", "warning", "info"]
+            },
+            existingConstraints: {
+              type: "string",
+              description: "Optional: existing constraints in the project for context"
+            }
+          },
+          required: ["description"]
+        }
+      },
+      {
+        name: "explain_constraint",
+        description: "Explain a formal constraint in natural language. Use this to understand what a constraint does or to generate documentation.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            constraint: {
+              type: "string",
+              description: "The constraint code to explain (including name, severity, and expression)"
+            },
+            verbosity: {
+              type: "string",
+              description: "Level of detail in the explanation",
+              enum: ["brief", "normal", "detailed"]
+            }
+          },
+          required: ["constraint"]
+        }
+      },
+      {
+        name: "validate_constraint",
+        description: `Compile a constraint with Lean against this project's metamodel. Always call this on a constraint before you offer it or save it, and after every change to it. Only "compiledByLean": true means that the constraint is valid; never claim it otherwise.`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            constraint: {
+              type: "string",
+              description: "The constraint code to validate"
+            },
+            description: {
+              type: "string",
+              description: "What the user asked for, in their own words. With it, other models check that the constraint says that. Always give it when you know it."
+            }
+          },
+          required: ["constraint"]
+        }
+      },
+      {
+        name: "get_domain_info",
+        description: "Get information about the domain types, attributes, and pointers available for writing constraints.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            typeName: {
+              type: "string",
+              description: "Optional: specific type to get detailed info about"
+            }
+          }
+        }
+      },
+      {
+        name: "get_constraint_syntax",
+        description: "Get the syntax reference for the constraint language, including examples.",
+        inputSchema: {
+          type: "object",
+          properties: {}
+        }
+      },
+      {
+        name: "generate_constraint_template",
+        description: "Generate a constraint template without using LLM, based on pattern matching. Useful for common constraint patterns.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            description: {
+              type: "string",
+              description: 'Natural language description matching a common pattern (e.g., "every X must have unique Y")'
+            }
+          },
+          required: ["description"]
+        }
+      }
+    ];
+  }
+  /**
+   * Call a tool
+   */
+  async callTool(call) {
+    try {
+      switch (call.name) {
+        case "translate_constraint":
+          return await this.handleTranslateConstraint(call.arguments);
+        case "explain_constraint":
+          return await this.handleExplainConstraint(call.arguments);
+        case "validate_constraint":
+          return await this.handleValidateConstraint(call.arguments);
+        case "get_domain_info":
+          return this.handleGetDomainInfo(call.arguments);
+        case "get_constraint_syntax":
+          return this.handleGetConstraintSyntax();
+        case "generate_constraint_template":
+          return await this.handleGenerateTemplate(call.arguments);
+        default:
+          return {
+            content: [{ type: "text", text: `Unknown tool: ${call.name}` }],
+            isError: true
+          };
+      }
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Error: ${error.message}` }],
+        isError: true
+      };
+    }
+  }
+  async handleTranslateConstraint(args) {
+    if (!this.translator) {
+      return {
+        content: [{ type: "text", text: "Domain not configured. Please set a metamodel or domain DSL first." }],
+        isError: true
+      };
+    }
+    const description = args.description;
+    if (args.existingConstraints) {
+      this.translator.updateConfig({
+        existingConstraints: args.existingConstraints
+      });
+    }
+    if (!this.llmProvider) {
+      const template2 = this.translator.generateTemplate(description);
+      return this.withReport(template2, description, template2.success ? "Generated using pattern matching." : "No pattern matched. Consider using LLM-based translation.");
+    }
+    const result = await this.translator.translate(description);
+    if (result.success) {
+      return this.withReport(result, description);
+    }
+    const template = this.translator.generateTemplate(description);
+    return template.success ? this.withReport(template, description, "Generated using pattern matching (LLM translation failed).") : this.withReport(result, description);
+  }
+  async handleExplainConstraint(args) {
+    if (!this.explainer) {
+      return {
+        content: [{ type: "text", text: "Domain not configured. Please set a metamodel or domain DSL first." }],
+        isError: true
+      };
+    }
+    const constraint = args.constraint;
+    const verbosity = args.verbosity || "normal";
+    this.explainer.updateConfig({ verbosity });
+    const result = await this.explainer.explainConstraintBlock(constraint);
+    if (result.success) {
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            summary: result.summary,
+            explanation: result.explanation,
+            severity: result.severity,
+            examples: result.examples,
+            technicalDetails: result.technicalDetails
+          }, null, 2)
+        }]
+      };
+    } else {
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: false,
+            error: result.error
+          }, null, 2)
+        }],
+        isError: true
+      };
+    }
+  }
+  async handleValidateConstraint(args) {
+    if (!this.translator) {
+      return {
+        content: [{ type: "text", text: "Domain not configured." }],
+        isError: true
+      };
+    }
+    const constraint = args.constraint;
+    const result = this.translator.validateConstraint(constraint);
+    const report = result.valid ? await this.compileDraft(constraint) : null;
+    const valid = result.valid && (!this.compile || report?.status === "compiled");
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify({
+          valid,
+          compiledByLean: report?.status === "compiled",
+          errors: result.errors.concat(report?.errors || []),
+          warnings: result.warnings,
+          meaningForEveryModel: report?.meanings.length ? report.meanings : void 0,
+          ...valid ? await this.doubts(args.description, constraint) : {},
+          note: report?.note || void 0
+        }, null, 2)
+      }],
+      isError: !valid
+    };
+  }
+  handleGetDomainInfo(args) {
+    if (!this.domainDSL) {
+      return {
+        content: [{ type: "text", text: "Domain not configured." }],
+        isError: true
+      };
+    }
+    const typeName = args.typeName;
+    if (typeName) {
+      const typeDef = this.domainDSL.typeDefinitions.find((t) => t.name === typeName);
+      if (!typeDef) {
+        return {
+          content: [{
+            type: "text",
+            text: `Type '${typeName}' not found. Available types: ${this.domainDSL.keywords.join(", ")}`
+          }],
+          isError: true
+        };
+      }
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            name: typeDef.name,
+            baseType: typeDef.baseType,
+            attributes: typeDef.attributes,
+            pointers: typeDef.pointers,
+            sets: typeDef.sets,
+            containments: typeDef.containments
+          }, null, 2)
+        }]
+      };
+    }
+    const context = createDomainContext(this.domainDSL);
+    return {
+      content: [{
+        type: "text",
+        text: context.typeDescriptions
+      }]
+    };
+  }
+  handleGetConstraintSyntax() {
+    if (!this.domainDSL) {
+      const ctx = {
+        systemPrompt: "",
+        syntaxReference: "",
+        typeDescriptions: "",
+        examples: ""
+      };
+      return {
+        content: [{
+          type: "text",
+          text: "No domain configured yet.\n\n" + (init_domain_context(), __toCommonJS(domain_context_exports)).generateCompactContext({ keywords: [], typeDefinitions: [], validationRules: [], leanImports: [] })
+        }]
+      };
+    }
+    const context = createDomainContext(this.domainDSL);
+    return {
+      content: [{
+        type: "text",
+        text: context.syntaxReference + "\n\n" + context.examples
+      }]
+    };
+  }
+  async handleGenerateTemplate(args) {
+    if (!this.translator) {
+      return {
+        content: [{ type: "text", text: "Domain not configured." }],
+        isError: true
+      };
+    }
+    const description = args.description;
+    return this.withReport(this.translator.generateTemplate(description), description);
+  }
+};
+
+// src/mcp/mcp-handler.ts
+function createMCPHandler(config = {}) {
+  const server = new ConstraintMCPServer(config);
+  return {
+    server,
+    /**
+     * Handle an MCP JSON-RPC request
+     */
+    async handleRequest(request) {
+      try {
+        switch (request.method) {
+          case "initialize":
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: {
+                protocolVersion: "2024-11-05",
+                serverInfo: server.getServerInfo(),
+                capabilities: {
+                  tools: {}
+                }
+              }
+            };
+          case "tools/list":
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: {
+                tools: server.listTools()
+              }
+            };
+          case "tools/call":
+            const params = request.params;
+            const result = await server.callTool({
+              name: params.name,
+              arguments: params.arguments || {}
+            });
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result
+            };
+          case "shutdown":
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: null
+            };
+          default:
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              error: {
+                code: -32601,
+                message: `Method not found: ${request.method}`
+              }
+            };
+        }
+      } catch (error) {
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          error: {
+            code: -32603,
+            message: error.message
+          }
+        };
+      }
+    },
+    /**
+     * Update server configuration
+     */
+    setDomainDSL(dsl) {
+      server.setDomainDSL(dsl);
+    },
+    setMetamodel(metamodel) {
+      server.setMetamodel(metamodel);
+    },
+    setLLMProvider(provider) {
+      server.setLLMProvider(provider);
+    },
+    /**
+     * Create Express middleware for WebGME router integration
+     */
+    expressMiddleware() {
+      return async (req, res, next) => {
+        if (req.method !== "POST") {
+          return next();
+        }
+        try {
+          const request = req.body;
+          if (!request.jsonrpc || request.jsonrpc !== "2.0") {
+            return res.status(400).json({
+              jsonrpc: "2.0",
+              id: null,
+              error: {
+                code: -32600,
+                message: "Invalid Request: not a valid JSON-RPC 2.0 request"
+              }
+            });
+          }
+          if (request.id === void 0 || request.id === null) {
+            return res.status(202).end();
+          }
+          const response = await this.handleRequest(request);
+          res.json(response);
+        } catch (error) {
+          res.status(500).json({
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32603,
+              message: error.message
+            }
+          });
+        }
+      };
+    },
+    /**
+     * Create a simple HTTP handler
+     */
+    httpHandler() {
+      return async (body) => {
+        const request = JSON.parse(body);
+        const response = await this.handleRequest(request);
+        return JSON.stringify(response);
+      };
+    }
+  };
+}
+
 // src/routers/leanllm/nl-entry.ts
 function attrType(type) {
   if (type === "integer" || type === "int") return "int";
@@ -11333,6 +13004,9 @@ function vocabularyToDSL(rootType, types) {
     return {
       name: type.name,
       baseType: type.baseType || null,
+      mixins: type.mixins || [],
+      childMin: type.childMin ?? null,
+      childMax: type.childMax ?? null,
       attributes: (type.attributes || []).map(function(attr) {
         return { name: attr.name, type: attrType(attr.type), leanType: "String" };
       }),
@@ -11348,7 +13022,8 @@ function vocabularyToDSL(rootType, types) {
           name: set.name,
           memberTypes: set.memberTypes || [],
           min: 0,
-          max: null
+          max: null,
+          members: []
         };
       }),
       containments: (type.containments || []).map(function(child) {
@@ -11394,12 +13069,25 @@ function translateText(input) {
     domainDSL: vocabularyToDSL(input.rootType, input.types),
     llmProvider: provider,
     existingConstraints: input.existing || "",
-    rootType: input.rootType
+    rootType: input.rootType,
+    check: input.check
   });
   return translator.translate(input.description);
 }
+function crossCheckText(input) {
+  return crossCheck({
+    description: input.description,
+    constraint: input.constraint,
+    notes: input.notes,
+    domain: vocabularyToDSL(void 0, input.types),
+    complete: input.complete
+  });
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  createMCPHandler,
+  crossCheckText,
+  domainNotes,
   explainText,
   translateText,
   vocabularyToDSL

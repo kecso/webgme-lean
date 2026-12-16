@@ -40,6 +40,7 @@ function spell(name) {
 var KEYWORDS = [
     {label: 'forall', detail: 'Universal quantifier', documentation: 'forall <var> in <Type> [where <cond>]: <body>'},
     {label: 'exists', detail: 'Existential quantifier', documentation: 'exists <var> in <Type> [where <cond>]: <body>'},
+    {label: 'one', detail: 'Exactly one', documentation: 'one <var> in <Type> [where <cond>]: <body> holds for exactly one'},
     {label: 'in', detail: 'Membership', documentation: 'Used with forall/exists to iterate over a type'},
     {label: 'where', detail: 'Filter', documentation: 'Optional filter on a quantifier'},
     {label: 'implies', detail: 'Implication', documentation: 'A implies B'},
@@ -60,16 +61,20 @@ var FUNCTIONS = [
     {label: 'any', detail: 'Existential check', documentation: 'any(collection, predicate)'},
     {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'},
     {label: 'descendants', detail: 'Every node of a concept below the scope',
-        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its children'}
+        documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its ' +
+            'children. descendants(Concept, m): every Concept below m'},
+    {label: 'supported', detail: 'Ends in evidence',
+        documentation: 'supported(node, Connection, Evidence, Reference->pointer): something is given in support of ' +
+            'the node, and all of it ends in Evidence, without circles. Connections lead from src to dst. The ' +
+            'last part is optional: a Reference stands for the node its pointer names.'}
 ];
 
 var NAVIGATION = ['children', 'parent', 'siblings'];
 
+// A bound the META does not set is null. WebGME writes it as -1, and some older projects as text.
 function cardinality(value) {
-    if (value === undefined || value === null || value === -1) {
-        return null;
-    }
-    return value;
+    var bound = value === null || value === '' ? NaN : Number(value);
+    return bound >= 0 ? bound : null;
 }
 
 function copyMeta(value) {
@@ -483,7 +488,7 @@ function rangeOf(text, index, length) {
 var DOMAIN = '(?:descendants\\s*\\(\\s*)?(ID)';
 
 function bindingsBefore(text, index) {
-    var re = idRe('(?:forall|exists)\\s+(ID)\\s+in\\s+' + DOMAIN, 'g');
+    var re = idRe('(?:forall|exists|one)\\s+(ID)\\s+in\\s+' + DOMAIN, 'g');
     var bindings = {};
     var match;
     while ((match = re.exec(text))) {
@@ -695,8 +700,10 @@ function createLanguageServer(language) {
     function validate(text) {
         var diagnostics = [];
         var setRe = idRe('constraintset\\s+\\w+\\s+for\\s+(ID)', 'g');
-        var quantRe = idRe('(?:forall|exists)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
+        var quantRe = idRe('(?:forall|exists|one)\\s+ID\\s+in\\s+' + DOMAIN, 'g');
         var descendantsRe = idRe('\\bdescendants\\s*\\(\\s*(ID)', 'g');
+        var supportedRe = idRe('\\bsupported\\s*\\([^,()]*,\\s*(ID)\\s*,\\s*(ID)\\s*(?:,\\s*(ID)\\s*->)?', 'g');
+        var at;
         var attributeRe = idRe('(?:\\b|(?=«))(ID)\\.(ID)', 'g');
         var pointerRe = idRe('(?:\\b|(?=«))(ID)->(ID)', 'g');
         var setAccessRe = idRe('(?:\\b|(?=«))(ID)\\[(ID)\\]', 'g');
@@ -713,6 +720,13 @@ function createLanguageServer(language) {
             if (!/\bin\s*$/.test(text.slice(0, match.index))) {
                 unknownType(text, diagnostics, match.index + match[0].lastIndexOf(match[1]), match[1]);
             }
+        }
+        while ((match = supportedRe.exec(text))) {
+            at = match.index + match[0].length;
+            match.slice(1).filter(Boolean).reverse().forEach(function (concept) {
+                at = text.lastIndexOf(concept, at - 1);
+                unknownType(text, diagnostics, at, concept);
+            });
         }
         while ((match = attributeRe.exec(text))) {
             checkAccess(text, diagnostics, match, 'attribute');

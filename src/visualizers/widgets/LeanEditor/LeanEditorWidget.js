@@ -134,7 +134,7 @@ define([
                 'true', 'false', 'null'
             ],
             functions: [
-                'count', 'isEmpty', 'all', 'any', 'unique',
+                'count', 'isEmpty', 'all', 'any', 'unique', 'supported',
                 'reachableVia', 'reachableBy', 'connected', 'pointingTo',
                 'children', 'parent', 'siblings'
             ],
@@ -919,14 +919,9 @@ define([
                     status.textContent = 'Write a description first.';
                     return;
                 }
-                vocab = metaLean.vocabulary(self._client);
+                vocab = self._requestDomain();
                 status.textContent = 'Generating…';
-                self._postJson('/leanllm/translate', {
-                    description: description,
-                    existing: self.getContent(),
-                    rootType: vocab.rootType,
-                    types: vocab.types
-                }).then(function (result) {
+                self._postJson('/leanllm/translate', Object.assign({description: description}, vocab)).then(function (result) {
                     status.innerHTML = '';
                     var accepted = result.body && result.body.success !== false && result.body.constraint &&
                         !(result.body.validationErrors && result.body.validationErrors.length);
@@ -942,17 +937,28 @@ define([
                     var preview = document.createElement('pre');
                     preview.textContent = result.body.constraint;
                     var note = document.createElement('p');
-                    note.textContent = result.body.explanation || '';
+                    // What the draft says, from its form. The model's own explanation is no check of it.
+                    note.textContent = (result.body.meanings || []).join(' ') || result.body.explanation || '';
                     var insert = actionButton('btn btn-xs btn-success', 'Insert');
                     insert.addEventListener('click', function () {
                         self._insertText(result.body.constraint);
                         self._hideDialog();
                     });
+                    var compiled = document.createElement('p');
+                    compiled.className = result.body.compiled ? 'lean-nl-ok' : 'lean-nl-warning';
+                    compiled.textContent = result.body.compiled ? 'Lean compiled this rule.' :
+                        'This rule was not compiled. ' + (result.body.compileNote || '');
                     status.appendChild(preview);
+                    status.appendChild(compiled);
                     if (note.textContent) {
                         status.appendChild(note);
                     }
+                    var opinion = document.createElement('div');
+                    status.appendChild(opinion);
                     status.appendChild(insert);
+                    self._showCrossCheck(opinion, Object.assign({
+                        description: description, constraint: result.body.constraint
+                    }, vocab));
                 }).catch(function (err) {
                     status.innerHTML = '';
                     var error = document.createElement('div');
@@ -961,6 +967,61 @@ define([
                     status.appendChild(error);
                 });
             });
+        });
+    };
+
+    // The server reads the metamodel from the open branch. A model without a branch has to send it along.
+    LeanEditorWidget.prototype._requestDomain = function () {
+        var vocabulary = metaLean.vocabulary(this._client);
+        var branch = this._client.getActiveBranchName();
+        var domain = {existing: this.getContent(), rootType: vocabulary.rootType};
+        if (branch) {
+            domain.projectId = this._client.getActiveProjectId();
+            domain.branch = branch;
+        } else {
+            domain.types = vocabulary.types;
+        }
+        return domain;
+    };
+
+    // Whether the rule says what was asked for, as other language models see it. Lean cannot tell.
+    LeanEditorWidget.prototype._showCrossCheck = function (place, request) {
+        function line(className, text) {
+            var item = document.createElement('p');
+            item.className = className;
+            item.textContent = text;
+            place.appendChild(item);
+        }
+        line('lean-nl-note', 'Asking whether this says what you described…');
+        this._postJson('/leanllm/crosscheck', request).then(function (result) {
+            var checks = result.body && result.body.checks || [];
+            var silent = checks.filter(function (item) { return item.doubt === null; });
+            var content = checks.filter(function (item) { return item.doubt === false; });
+            place.innerHTML = '';
+            if (!result.ok) {
+                line('lean-nl-note', 'The rule was not compared with your description.');
+                return;
+            }
+            checks.forEach(function (item) {
+                if (item.doubt) {
+                    line('lean-nl-warning', 'This may not be what you asked for. ' + item.model + ' says: ' +
+                        (item.reason || 'the rule and the description differ.'));
+                }
+            });
+            if (content.length) {
+                line('lean-nl-note', content.map(function (item) { return item.model; }).join(' and ') +
+                    ' found no difference from your description. That is an opinion: read the rule.');
+            }
+            if (silent.length) {
+                line('lean-nl-note', 'No answer from ' + silent.map(function (item) { return item.model; }).join(' and ') + '.');
+            }
+            if (!(result.body.notes || []).length) {
+                line('lean-nl-note', 'What the metamodel does not say helps this check, such as which end of a connection ' +
+                    'is which. Add it to the constraints as a comment: // Note: …');
+            }
+        }).catch(function () {
+            place.innerHTML = '';
+            line('lean-nl-note', 'The rule was not compared with your description.');
         });
     };
 
@@ -1057,11 +1118,97 @@ define([
         });
     };
 
+    var RESULT_CLASS = {
+        holds: 'lean-nl-ok', broken: 'lean-nl-error', invalid: 'lean-nl-error', 'no-verdict': 'lean-nl-warning'
+    };
+    var SHOWN = 10;
+
+    /**
+     * A Lean run, rule by rule: what it says about this model, and under it what the rule means for every model.
+     * Returns false when the run record has no results, so that the messages are shown instead.
+     */
+    LeanEditorWidget.prototype._renderResults = function (status, results) {
+        function add(parent, tag, className, text) {
+            var node = document.createElement(tag);
+            if (className) {
+                node.className = className;
+            }
+            node.textContent = text;
+            parent.appendChild(node);
+            return node;
+        }
+        function plain(text) {
+            return String(text || '').replace(/\s+/g, ' ').trim();
+        }
+        if (!results || !results.constraints) {
+            return false;
+        }
+        status.innerHTML = '';
+        if (results.error && !results.constraints.some(function (item) { return item.verdict === 'invalid'; })) {
+            add(status, 'p', 'lean-nl-warning', results.error);
+        }
+        results.constraints.forEach(function (item) {
+            var block = add(status, 'section', 'lean-result', '');
+            var heading = add(block, 'h4', '', item.name + ': ');
+            add(heading, 'span', RESULT_CLASS[item.verdict], item.label);
+            if (item.detail) {
+                add(block, 'p', '', plain(item.detail));
+            }
+            if (item.brokenBy.length) {
+                var list = add(block, 'ul', '', '');
+                item.brokenBy.slice(0, SHOWN).forEach(function (node) {
+                    var entry = add(list, 'li', '', (node.name || 'unnamed') + ' ');
+                    add(entry, 'code', '', node.id);
+                });
+                if (item.brokenBy.length > SHOWN) {
+                    add(list, 'li', '', 'and ' + (item.brokenBy.length - SHOWN) + ' more');
+                }
+            }
+            item.meanings.forEach(function (meaning) {
+                var line = add(block, 'p', 'lean-nl-note', '');
+                add(line, 'strong', '', 'In every model: ');
+                line.appendChild(document.createTextNode(meaning));
+            });
+            if (item.toolError) {
+                add(block, 'p', 'lean-nl-warning', item.toolError);
+            }
+        });
+        if (results.metamodel.checked) {
+            var broken = results.metamodel.broken;
+            var meta = add(status, 'section', 'lean-result', '');
+            var title = add(meta, 'h4', '', 'Rules of the metamodel: ');
+            add(title, 'span', broken.length ? 'lean-nl-error' : 'lean-nl-ok', broken.length ?
+                broken.length + ' of ' + results.metamodel.checked + ' broken' : 'all ' + results.metamodel.checked + ' hold');
+            if (broken.length) {
+                var rules = add(meta, 'ul', '', '');
+                broken.slice(0, SHOWN).forEach(function (text) { add(rules, 'li', '', text); });
+                if (broken.length > SHOWN) {
+                    add(rules, 'li', '', 'and ' + (broken.length - SHOWN) + ' more');
+                }
+            }
+        }
+        if (results.generator.length) {
+            add(status, 'p', 'lean-nl-error', 'Tool error: the generated program failed its own checks (' +
+                results.generator.join(', ') + '). Do not rely on this result.');
+        }
+        // It can miscount or misread, so it comes after what Lean found.
+        if (results.summary) {
+            add(status, 'h4', '', 'In the words of the language model');
+            add(status, 'p', '', results.summary);
+            add(status, 'p', 'lean-nl-note', 'This text can be wrong. The results above are from Lean.');
+        }
+        return true;
+    };
+
     LeanEditorWidget.prototype._renderValidation = function (status, result) {
         var messages = (result && result.messages || []).filter(function (message) {
             var severity = message.severity || 'info';
             return severity === 'error' || severity === 'warning';
         });
+        if (this._renderResults(status, result && result.results)) {
+            this._renderRunRecord(status, result.artifacts);
+            return;
+        }
         status.innerHTML = '';
         if (result && result.error && !messages.length) {
             var failure = document.createElement('p');
@@ -1150,7 +1297,7 @@ define([
                     var summary = document.createElement('summary');
                     var pre = document.createElement('pre');
                     var fileLink = document.createElement('a');
-                    details.open = name === 'lean.log';
+                    details.open = false;
                     summary.textContent = name;
                     pre.className = 'lean-run-pre';
                     pre.textContent = 'Loading…';

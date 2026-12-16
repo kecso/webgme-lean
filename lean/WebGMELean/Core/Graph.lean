@@ -1,10 +1,3 @@
-/-!
-# Graph Theory Primitives for Model Verification
-
-This module provides graph-theoretic operations useful for reasoning about
-model connectivity, containment hierarchies, and pointer relationships.
--/
-
 import WebGMELean.Core.Model
 
 namespace WebGMELean.Graph
@@ -20,7 +13,7 @@ structure Edge where
 
 /-- Extract pointer edges from a model -/
 def extractPointerEdges (m : Model) : List Edge :=
-  m.nodes.bind fun n =>
+  m.nodes.flatMap fun n =>
     n.pointers.filterMap fun p =>
       p.target.map fun t => { source := n.id, target := t, label := p.name }
 
@@ -104,19 +97,20 @@ def ancestors (m : Model) (id : NodeId) : List NodeId :=
       | some node => go node.parent (nodeId :: acc) fuel
   go (m.getNode id |>.bind Node.parent) [] m.nodes.length
 
-/-- Get descendants in containment hierarchy -/
+/-- Get descendants in containment hierarchy. `fuel` counts the nodes still to be found: no more than the model has. -/
 def descendants (m : Model) (id : NodeId) : List NodeId :=
-  let rec go (queue : List NodeId) (acc : List NodeId) : List NodeId :=
-    match queue with
-    | [] => acc
-    | nodeId :: rest =>
+  let rec go (fuel : Nat) (queue : List NodeId) (acc : List NodeId) : List NodeId :=
+    match fuel, queue with
+    | 0, _ => acc
+    | _, [] => acc
+    | fuel + 1, nodeId :: rest =>
       match m.getNode nodeId with
-      | none => go rest acc
-      | some node =>
-        go (rest ++ node.children) (nodeId :: acc)
+      | none => go (fuel + 1) rest acc
+      | some node => go fuel (rest ++ node.children) (nodeId :: acc)
+  termination_by (fuel, queue.length)
   match m.getNode id with
   | none => []
-  | some node => go node.children []
+  | some node => go m.nodes.length node.children []
 
 /-- Check if node is an ancestor of another -/
 def isAncestor (m : Model) (ancestor : NodeId) (descendant : NodeId) : Bool :=
@@ -127,3 +121,10 @@ def isDescendant (m : Model) (descendant : NodeId) (ancestor : NodeId) : Bool :=
   (descendants m ancestor).contains descendant
 
 end WebGMELean.Graph
+
+/-!
+# Graph Theory Primitives for Model Verification
+
+This module provides graph-theoretic operations useful for reasoning about
+model connectivity, containment hierarchies, and pointer relationships.
+-/

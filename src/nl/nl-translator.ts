@@ -16,6 +16,8 @@ import { parseConstraint } from '../dsl/parser';
 import { defaultLexer } from '../dsl/lexer';
 import { checkText } from '../common/constraintCheck';
 
+export type DraftCheck = (constraint: string) => string[] | Promise<string[]>;
+
 export interface TranslationConfig {
   domainDSL: DomainDSL;
   /** 
@@ -29,6 +31,8 @@ export interface TranslationConfig {
   constraintSetName?: string;
   /** Target root type (defaults to first type in DSL) */
   rootType?: string;
+  /** Further check of a draft that parses: whether Lean compiles it. Returns the problems. */
+  check?: DraftCheck;
 }
 
 export interface LLMProvider {
@@ -137,6 +141,7 @@ export class NLConstraintTranslator {
   private existingConstraints: string;
   private constraintSetName: string;
   private rootType: string;
+  private check: DraftCheck;
 
   constructor(config: TranslationConfig) {
     this.domainDSL = config.domainDSL;
@@ -144,6 +149,7 @@ export class NLConstraintTranslator {
     this.existingConstraints = config.existingConstraints || '';
     this.constraintSetName = config.constraintSetName || 'Constraints';
     this.rootType = config.rootType || config.domainDSL.keywords[0] || 'Root';
+    this.check = config.check || (() => []);
   }
 
   /**
@@ -163,6 +169,7 @@ export class NLConstraintTranslator {
     try {
       let prompt = this.buildTranslationPrompt(naturalLanguage, context);
       let attempt = 0;
+      let problem = '';
 
       while (attempt <= REPAIR_ATTEMPTS) {
         const rawOutput = await this.llmProvider.complete(prompt, systemPrompt);
@@ -181,6 +188,10 @@ export class NLConstraintTranslator {
 
         const validation = this.validateConstraint(parsed.constraint);
         if (validation.valid) {
+          validation.errors = await this.check(parsed.constraint);
+          validation.valid = validation.errors.length === 0;
+        }
+        if (validation.valid) {
           return {
             success: true,
             constraint: parsed.constraint,
@@ -192,12 +203,14 @@ export class NLConstraintTranslator {
         }
 
         attempt += 1;
+        problem = validation.errors[0] || '';
         prompt = this.buildRepairPrompt(naturalLanguage, parsed.constraint, validation.errors);
       }
 
       return {
         success: false,
-        validationErrors: ['That could not be written as a constraint. Try describing it another way.']
+        validationErrors: ['That could not be written as a constraint. Try describing it another way.' +
+          (problem ? ' The last draft was refused: ' + problem : '')]
       };
 
     } catch (error) {
@@ -325,8 +338,10 @@ export class NLConstraintTranslator {
       return { valid: false, errors, warnings };
     }
 
-    for (const token of lexResult.tokens) {
-      if (token.tokenType.name === 'Identifier') {
+    for (const [i, token] of lexResult.tokens.entries()) {
+      // A name after `.`, `->` or `[` is an attribute, pointer or set, which may be capitalized too.
+      const member = i > 0 && ['.', '->', '['].includes(lexResult.tokens[i - 1].image);
+      if (token.tokenType.name === 'Identifier' && !member) {
         const name = token.image;
         if (name[0] === name[0].toUpperCase() && !this.domainDSL.keywords.includes(name)) {
           const suggestion = this.findSimilarType(name);
@@ -379,16 +394,16 @@ Your output MUST be valid constraint syntax that can be parsed. Always respond w
 3. The constraint expression using forall/exists quantifiers
 
 A quantifier body always starts with a colon:
-  forall init in InitState:
+  forall init in descendants(InitState):
     true
 where is only a filter, and it comes before the colon:
-  forall e2 in State where e1.name == e2.name:
+  forall e2 in descendants(State) where e1.name == e2.name:
     e1 == e2
 Never write where where the colon belongs.
 
 not, and, or, and implies take expressions. Put a quantifier in parentheses when it is an expression:
-  forall init in InitState:
-    not (exists trans in Transition:
+  forall init in descendants(InitState):
+    not (exists trans in descendants(Transition):
       trans->dst == init)
 
 Format your response as:
@@ -405,7 +420,7 @@ Followed by a brief explanation in natural language.`;
     const problems = errors.length ? errors.map(error => `- ${error}`).join('\n') : '- The constraint does not parse.';
     return `${generateCompactContext(this.domainDSL)}
 
-The constraint for this description does not parse yet:
+The constraint for this description is not accepted yet:
 
 "${description}"
 
@@ -425,7 +440,9 @@ Return one corrected constraint block and nothing else. The header is \`constrai
       prompt += `## Existing Constraints in this project:\n\`\`\`\n${this.existingConstraints}\n\`\`\`\n\n`;
     }
     
-    prompt += `## Task
+    prompt += `The checked node is a ${this.rootType}. The constraint is about what it contains.
+
+## Task
 Translate the following natural language description into a constraint:
 
 "${nl}"
@@ -436,7 +453,7 @@ Remember:
 - Use descriptive constraint names in PascalCase
 - Add a comment explaining the constraint
 - Start each quantifier body with a colon. Use where only to filter, before the colon
-- Wrap a quantifier in parentheses when it is an expression, as in not (exists t in Transition: t->dst == init)
+- Wrap a quantifier in parentheses when it is an expression, as in not (exists t in descendants(Transition): t->dst == init)
 
 Respond with the constraint code block followed by a brief explanation.`;
 

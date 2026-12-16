@@ -126,8 +126,32 @@ a.btn.lean-quiet-btn.active,
     color: #8a6d3b;
 }
 
+.lean-nl-note {
+    color: #5b6670;
+    font-size: 12px;
+}
+
 .lean-nl-ok {
     color: #3c763d;
+}
+
+.lean-result {
+    border-top: 1px solid #d9dee3;
+    padding: 8px 0 2px;
+}
+
+.lean-result h4 {
+    font-size: 14px;
+    margin: 0 0 4px;
+}
+
+.lean-result p,
+.lean-result ul {
+    margin: 0 0 6px;
+}
+
+.lean-result ul {
+    padding-left: 20px;
 }
 
 .lean-run-record {
