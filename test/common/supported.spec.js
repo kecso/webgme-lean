@@ -103,7 +103,7 @@ function check(nodes, rule) {
 }
 
 describe('supported(...) (docs/lean-encoding.md#support)', function () {
-    this.timeout(60000);
+    this.timeout(180000);
 
     before(function () {
         var built = spawnSync('lake', ['build', 'WebGMELean.Argument'], {cwd: LEAN_DIR, encoding: 'utf8'});
@@ -120,6 +120,30 @@ describe('supported(...) (docs/lean-encoding.md#support)', function () {
     it('names the undeveloped claim, not the claims above it', function () {
         assert.deepStrictEqual(check(nodesOf(['c1>c2', 'c1>e1', 'd>f'])), ['/a/c2']);
         assert.deepStrictEqual(check(nodesOf(['c1>c2', 'c1>w', 'c2>e1'])), ['/a/b/d']);
+    });
+
+    // Groups of claims in a row, each row ending in the evidence; the `broken` ones end in nothing.
+    function rows(count, length, broken) {
+        var nodes = nodesOf(['c1>e1', 'c2>e1', 'd>f']);
+        function add(id, metaType, pointers) {
+            nodes.push({id: '/a/' + id, name: id, metaType: metaType, attributes: {}, sets: {}, pointers: pointers || {}, children: []});
+            nodes[0].children.push('/a/' + id);
+        }
+        Array.from({length: count * length}, function (_, i) {
+            var last = i % length === length - 1;
+            add('r' + i, 'Claim');
+            if (!last || broken.indexOf(Math.floor(i / length)) === -1) {
+                add('k' + i, 'Link', {src: '/a/r' + i, dst: last ? '/a/e1' : '/a/r' + (i + 1)});
+            }
+        });
+        return nodes;
+    }
+
+    it('answers for hundreds of claims, and for a long row of them', function () {
+        assert.strictEqual(check(rows(60, 5, [])), 'proved');
+        assert.deepStrictEqual(check(rows(60, 5, [7, 50])), ['/a/r254', '/a/r39']);
+        assert.strictEqual(check(rows(1, 150, [])), 'proved');
+        assert.deepStrictEqual(check(rows(1, 150, [0])), ['/a/r149']);
     });
 
     it('is broken by a circle, also one that closes through another model', function () {

@@ -62,7 +62,7 @@ def _StateChart_child_cardinality (m : StateChart) : Bool :=
 
 The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
 
-The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees (`if id.key < 0x…`, `if i < …`) rather than one long `if … else` chain, which Lean cannot elaborate beyond a few hundred nodes. A leaf still compares the whole id, so a wrong split can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees, written as data (`_Tree`). As nested `if`s they would be copied whole by the kernel at each lookup, and memory then grows with the square of the model: a car's safety argument of 9,497 nodes passed 57 GB without an answer, and now takes 6 GB. What a lookup by id finds is compared with the node's own id, so a wrong tree can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
 
 ## Constraints
 
@@ -153,14 +153,15 @@ generator error, not a model error.
 inductive Supported : Nat → Prop where
   | intro : a.Developed x → (∀ y, (x, y) ∈ a.arrows → Supported y) → Supported x
 
-theorem within_iff_supported : a.within a.enough x = true ↔ a.Supported x
+theorem supported_iff_bit (h : a.settled = true) : a.supportedSet.testBit x = true ↔ a.Supported x
 theorem supported_iff : a.Supported x ↔
     (a.Developed x ∧ ∀ y, a.Reaches x y → a.Developed y) ∧
     (¬ a.Reaches x x ∧ ∀ y, a.Reaches x y → ¬ a.Reaches y y)
 ```
 
-`within` is the procedure `decide` runs. The first theorem says it is right in both directions, so a
-failed check is a fact about the model. The second says what a supported claim amounts to: nothing at
+`supportedSet` is the procedure `decide` runs: one number with a bit for each supported item, grown in rounds until
+nothing changes (`settled`, which `decide` checks too). The first theorem says it is right in both directions, so a
+failed check is a fact about the model. If it were not settled, a slower procedure with its own theorem, `within_iff_supported`, would answer. The second says what a supported claim amounts to: nothing at
 or below it is undeveloped, and nothing at or below it is on a circle.
 
 The generated part turns the model into an `Argument`: one arrow per connection (`src` to `dst`) and

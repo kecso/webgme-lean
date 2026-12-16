@@ -1013,6 +1013,9 @@
             list = '((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => !decide ' +
                 wrapped(body) + ')';
             if (expr.body.k === 'call' && expr.body.name === 'supported') {
+                // All of them, not only those without support: `faults` finds the support of all at once.
+                list = expr.condition ? '((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => decide ' +
+                    wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : '(' + domain.list + ')';
                 // Name where the support breaks off, not every claim above that place.
                 return ['((' + supportName(supportArgs(expr.body)) + ' checkedModel).faults (_Numbered.missing ' +
                     leanIdent(scopeType) + ') (' + list + '.map fun e => _numberOf ' + leanIdent(scopeType) +
@@ -1374,10 +1377,6 @@
         return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
     }
 
-    // A lookup as a balanced search tree, so a model with thousands of nodes does not nest
-    // thousands of `if`s (Lean's elaborator overflows its stack on that). Each case has a `key`
-    // (a node number, or an id path for `id`), a `hit` condition and a `value`. The tree splits on
-    // `key < k` and confirms a leaf with `hit`, so a wrong split can only miss, never mislabel.
     // The explanation for a generated self-check, or null. `_kids_faithful_64` is one block.
     // Marks the lines that list the elements breaking a constraint in Lean's output.
     var OFFENDING = '_offending';
@@ -1387,25 +1386,51 @@
         return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful|_number_faithful)_\d+$/, '$1')] || null;
     }
 
-    function lookupTree(param, cases, fallback, indent) {
+    // Every lookup is a search tree that is data. A nested `if` would do the same, but the kernel copies all of it for
+    // each lookup, which takes a model of thousands of nodes beyond any memory. Nothing is trusted here: an
+    // id found in a tree is compared with the id of the node itself, and the numbered tables have their own checks.
+    var TREE_PRELUDE = [
+        '-- A search tree. Each key is larger than those to its left and smaller than those to its right.',
+        'inductive _Tree (value : Type) where',
+        '  | nil',
+        '  | node (key : Nat) (item : value) (left right : _Tree value)',
+        '',
+        'def _Tree.find {value : Type} : _Tree value → Nat → Option value',
+        '  | .nil, _ => none',
+        '  | .node key item left right, i =>',
+        '    bif i.blt key then left.find i else bif key.blt i then right.find i else some item',
+        ''
+    ];
+
+    var TREE_PART = 128;
+
+    // The tree for `cases`, which are [key, value] pairs, as a definition called `name`. A key is a node number, or a path,
+    // which stands for the number of its id. Large trees are cut into definitions of their own: one term with
+    // thousands of nodes overflows the stack of Lean's compiler.
+    function treeDef(name, valueType, cases) {
         var sorted = cases.slice().sort(function (a, b) {
-            return typeof a.key === 'number' ? a.key - b.key : idCompare(a.key, b.key);
+            return typeof a[0] === 'number' ? a[0] - b[0] : idCompare(a[0], b[0]);
         });
-        function less(key) {
-            return typeof key === 'number' ? param + ' < ' + key : param + '.key < ' + idNumber(key);
+        var parts = [];
+        function define(suffix, term) {
+            parts.push('def ' + name + suffix + ' : _Tree ' + valueType + ' :=\n  ' + term);
+            return name + suffix;
         }
-        function build(items, pad) {
-            var mid;
-            if (items.length <= 4) {
-                return items.map(function (item) {
-                    return 'if ' + item.hit + ' then ' + item.value;
-                }).concat([fallback]).join('\n' + pad + 'else ');
+        function build(from, to, pad, whole) {
+            var mid = Math.floor((from + to) / 2);
+            var term;
+            if (from === to) {
+                return '.nil';
             }
-            mid = Math.floor(items.length / 2);
-            return 'if ' + less(items[mid].key) + ' then\n' + pad + '  ' + build(items.slice(0, mid), pad + '  ') +
-                '\n' + pad + 'else\n' + pad + '  ' + build(items.slice(mid), pad + '  ');
+            term = '.node ' + (typeof sorted[mid][0] === 'number' ? sorted[mid][0] : idNumber(sorted[mid][0])) + ' ' +
+                sorted[mid][1] + [build(from, mid, pad + '  '), build(mid + 1, to, pad + '  ')].map(function (part) {
+                    return part.charAt(0) === '.' && part !== '.nil' ? '\n' + pad + '  (' + part + ')' : ' ' + part;
+                }).join('');
+            // Cut where a part is large enough and what is above it is not yet.
+            return !whole && to - from <= TREE_PART && to - from > TREE_PART / 2 - 1 ? define('_' + from, term) : term;
         }
-        return build(sorted, indent);
+        define('', build(0, sorted.length, '  ', sorted.length <= TREE_PART));
+        return parts.join('\n\n') + '\n\n';
     }
 
     function idKey(node) {
@@ -1413,11 +1438,10 @@
     }
 
     function emitResolve(nodes, rootId) {
-        var cases = nodes.map(function (node) {
-            return {key: idKey(node), hit: 'id == ' + nodeTerm(node, rootId) + '._id',
-                value: 'some .' + ctorIdent(node.metaType)};
-        });
-        return 'def resolve : _NodeId → Option _Type\n  | id =>\n    ' + lookupTree('id', cases, 'none', '    ');
+        return treeDef('_byId', 'FCO', nodes.map(function (node) {
+            return [idKey(node), nodeTerm(node, rootId) + '.toFCO'];
+        })) + 'def resolve (id : _NodeId) : Option _Type :=\n' +
+            '  ((_byId.find id.key).filter fun e => e._id == id).map fun e => e._type';
     }
 
     // `asT id`: the node with that id as a T value, if the model has one and its type is T or a
@@ -1425,6 +1449,7 @@
     function emitReader(typeName, types, nodes, rootId, emitted, chunks) {
         var target = leanIdent(typeName);
         var reader = leanFix.derivedIdent('as', typeName);
+        var tree = '_byId' + Object.keys(emitted).length;
         var cases = [];
         if (emitted[typeName]) {
             return reader;
@@ -1439,11 +1464,10 @@
             if (node.metaType !== typeName) {
                 value = '(' + value + ' : ' + target + ')';
             }
-            cases.push({key: idKey(node), hit: 'id == ' + nodeTerm(node, rootId) + '._id', value: 'some ' + value});
+            cases.push([idKey(node), value]);
         });
-        chunks.push('def ' + reader + ' : _NodeId → Option ' + target);
-        chunks.push('  | ' + (cases.length ? 'id' : '_') + ' =>');
-        chunks.push('    ' + lookupTree('id', cases, 'none', '    '));
+        chunks.push(treeDef(tree, target, cases) + 'def ' + reader + ' (id : _NodeId) : Option ' + target + ' :=');
+        chunks.push('  (' + tree + '.find id.key).filter fun e => e._id == id');
         chunks.push('');
         return reader;
     }
@@ -1542,18 +1566,14 @@
             'could miss nodes. This is a generator error, not a model error.'
     };
 
-    // A lookup by node number. `cases` are [number, value] pairs.
     var FAITHFUL_BLOCK = 64;
     var LIST_PART = 32;
 
-    function lookupChain(name, resultType, cases, fallback) {
-        return [
-            'def ' + name + ' : Nat → ' + resultType,
-            '  | ' + (cases.length ? 'i' : '_') + ' =>',
-            '    ' + lookupTree('i', cases.map(function (item) {
-                return {key: item[0], hit: 'i == ' + item[0], value: item[1]};
-            }), fallback, '    ')
-        ].join('\n');
+    // A lookup by node number. `cases` are [number, value] pairs.
+    function lookupDef(name, tree, valueType, cases, fallback) {
+        return treeDef(tree, valueType, cases) +
+            'def ' + name + ' (i : Nat) : ' + (fallback ? valueType : 'Option ' + valueType) + ' :=\n' +
+            '  ' + (fallback ? '(' + tree + '.find i).getD ' + fallback : tree + '.find i');
     }
 
     // The model's side of descendants(...). Nodes are numbered in the order they are defined.
@@ -1568,7 +1588,7 @@
         ordered.forEach(function (node, i) {
             index[node.id] = i;
         });
-        chunks.push(lookupChain('_kids', 'List Nat', ordered.filter(function (node) {
+        chunks.push(lookupDef('_kids', '_kidsTree', '(List Nat)', ordered.filter(function (node) {
             return (node.children || []).some(function (childId) {
                 return index[childId] !== undefined;
             });
@@ -1580,7 +1600,7 @@
             }).join(', ') + ']'];
         }), '[]'));
         chunks.push('');
-        chunks.push(lookupChain('_fco', 'FCO', ordered.map(function (node, i) {
+        chunks.push(lookupDef('_fco', '_fcoTree', 'FCO', ordered.map(function (node, i) {
             return [i, nodeTerm(node, rootId) + '.toFCO'];
         }), 'checkedModel.toFCO'));
         chunks.push('');
@@ -1597,18 +1617,18 @@
         }
         chunks.push('theorem _descendants_complete : _layer _kids _depth _root = [] := by decide +kernel');
         chunks.push('');
-        typeNames.forEach(function (typeName) {
+        typeNames.forEach(function (typeName, at) {
             var target = leanIdent(typeName);
             var reader = leanFix.derivedIdent('_nth', typeName);
-            chunks.push(lookupChain(reader, 'Option ' + target, ordered.filter(function (node) {
+            chunks.push(lookupDef(reader, '_nthTree' + at, target, ordered.filter(function (node) {
                 return isSubtype(types, node.metaType, typeName);
             }).map(function (node) {
                 var value = nodeTerm(node, rootId);
                 if (node.metaType !== typeName) {
                     value = '(' + value + ' : ' + target + ')';
                 }
-                return [index[node.id], 'some ' + value];
-            }), 'none'));
+                return [index[node.id], value];
+            })));
             chunks.push('');
             // Only the checked model is numbered, so any other scope value has no descendants here.
             chunks.push('instance : _Descendants ' + leanIdent(scopeType) + ' ' + target + ' where');
@@ -1635,9 +1655,9 @@
     // that number has that id, so two ids never share a number. `_number_faithful` proves that every
     // node is found under its own number.
     function emitNumbering(scopeType, ordered, rootId) {
-        var chunks = ['def _find : _NodeId → Option Nat\n  | id =>\n    ' + lookupTree('id', ordered.map(function (node, i) {
-            return {key: idKey(node), hit: 'id == ' + nodeTerm(node, rootId) + '._id', value: 'some ' + i};
-        }), 'none', '    '), ''];
+        var chunks = [treeDef('_numberTree', 'Nat', ordered.map(function (node, i) {
+            return [idKey(node), i];
+        })) + 'def _find (id : _NodeId) : Option Nat :=\n  _numberTree.find id.key', ''];
         var start;
         chunks.push('instance : _Numbered ' + leanIdent(scopeType) + ' where');
         chunks.push('  number id := (_find id).bind fun i => if (_fco i)._id == id then some i else none');
@@ -1943,6 +1963,7 @@
                 // Not in the META: not emitted, so no order needed.
                 return !!member && !holdsIds(types, owner, kind === 'sets' ? member.memberTypes : member.targetTypes);
             });
+            modelBody = modelBody.concat(TREE_PRELUDE);
             ordered.forEach(function (node) {
                 modelBody.push(emitNode(node, nodesById, types, rootId, parentOf));
                 modelBody.push('');

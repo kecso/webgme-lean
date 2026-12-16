@@ -582,7 +582,7 @@ describe('leanCheck descendants and unique', function () {
 
     it('fails the child-table check when a child number points at the wrong node', function () {
         var program = nestedProgram(['k1', 'k2', 'k3']);
-        var table = /def _kids : Nat → List Nat\n  \| i =>\n    if i == (\d+) then \[(\d+), (\d+)\]/.exec(program.source);
+        var table = /def _kidsTree [^\n]*\n[^\n]*\.node (\d+) \[(\d+), (\d+)\]/.exec(program.source);
         var swapped;
         needsLean.call(this);
         assert.ok(table, 'expected a _kids table in the generated program');
@@ -631,8 +631,6 @@ describe('leanCheck descendants and unique', function () {
             types: nestedTypes
         });
         assert.strictEqual(program.ok, true, program.error);
-        assert.ok(program.source.indexOf('if id.key < 0x') !== -1);
-        assert.ok(program.source.indexOf('if i < ') !== -1);
         needsLean.call(this);
         return runLean(program.source).then(function (result) {
             assert.strictEqual(result.code, 0, result.output);
