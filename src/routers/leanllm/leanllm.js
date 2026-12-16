@@ -279,6 +279,63 @@ async function projectDomain(middlewareOpts, logger, projectId, branch, wanted, 
     return domains.get(key);
 }
 
+/**
+ * The concepts a rule about the scope can speak of: what can occur inside it at any depth, and what those
+ * inherit from. The whole of a large metamodel does not fit in a language model's input.
+ */
+function typesInScope(types, scope) {
+    const byName = new Map(types.map(function (type) { return [type.name, type]; }));
+    const ancestors = new Map(types.map(function (type) {
+        const found = new Set();
+        (function add(name) {
+            const current = byName.get(name);
+            if (current && !found.has(name)) {
+                found.add(name);
+                add(current.baseType);
+                (current.mixins || []).forEach(add);
+            }
+        }(type.name));
+        return [type.name, found];
+    }));
+    if (!byName.has(scope)) {
+        return types;
+    }
+    const inside = new Set([scope]);
+    for (const name of inside) {        // grows while it is walked
+        const allowed = new Set();
+        ancestors.get(name).forEach(function (owner) {
+            (byName.get(owner).containments || []).forEach(function (child) { allowed.add(child.childType); });
+        });
+        types.forEach(function (type) {
+            if (Array.from(ancestors.get(type.name)).some(function (kind) { return allowed.has(kind); })) {
+                inside.add(type.name);
+            }
+        });
+    }
+    const wanted = new Set();
+    inside.forEach(function (name) { ancestors.get(name).forEach(function (kind) { wanted.add(kind); }); });
+    return types.filter(function (type) { return wanted.has(type.name); });
+}
+
+/**
+ * The metamodel a request is about. With projectId the server reads it from the project: a large one does not
+ * fit in a request. Otherwise the request carries it as types.
+ */
+async function requestDomain(middlewareOpts, logger, req) {
+    const body = req.body || {};
+    const existing = typeof body.existing === 'string' ? body.existing : '';
+    const rootType = typeof body.rootType === 'string' ? body.rootType : '';
+    if (typeof body.projectId === 'string' && body.projectId) {
+        const named = /^\s*constraintset\s+\S+\s+for\s+(?:«([^»\n]*)»|(\S+))/m.exec(existing);
+        const scope = named && (named[1] || named[2]);
+        return projectDomain(middlewareOpts, logger, body.projectId, String(body.branch || 'master'),
+            scope && scope !== constraintCheck.DEFAULT_SCOPE ? scope : rootType, middlewareOpts.getUserId(req));
+    }
+    const types = Array.isArray(body.types) ? body.types : [];
+    const scope = scopeOf(existing, types, rootType);
+    return { types: types, scope: scope, compile: compilerFor(types, scope) };
+}
+
 function initialize(middlewareOpts) {
     const logger = middlewareOpts.logger.fork('leanllm');
     const ensureAuthenticated = middlewareOpts.ensureAuthenticated;
@@ -346,15 +403,14 @@ function initialize(middlewareOpts) {
             return;
         }
         try {
-            const types = Array.isArray(req.body.types) ? req.body.types : [];
             const existing = typeof req.body.existing === 'string' ? req.body.existing : '';
-            const scope = scopeOf(existing, types, typeof req.body.rootType === 'string' ? req.body.rootType : '');
-            const compile = compilerFor(types, scope);
+            const domain = await requestDomain(middlewareOpts, logger, req);
+            const compile = domain.compile;
             const result = await nl.translateText({
                 description: description,
                 existing: existing,
-                rootType: scope,
-                types: types,
+                rootType: domain.scope,
+                types: typesInScope(domain.types, domain.scope),
                 check: function (constraint) {
                     return compile(constraint).then(function (report) { return report.errors; });
                 },
@@ -387,14 +443,19 @@ function initialize(middlewareOpts) {
             res.status(503).json({ error: 'No model is configured.' });
             return;
         }
-        const notes = nl.domainNotes(body.existing);
-        res.json({
-            notes: notes,
-            checks: await crossCheck(current, {
-                description: body.description, constraint: body.constraint, notes: notes,
-                types: Array.isArray(body.types) ? body.types : []
-            })
-        });
+        try {
+            const notes = nl.domainNotes(body.existing);
+            const domain = await requestDomain(middlewareOpts, logger, req);
+            res.json({
+                notes: notes,
+                checks: await crossCheck(current, {
+                    description: body.description, constraint: body.constraint, notes: notes, types: domain.types
+                })
+            });
+        } catch (err) {
+            logger.error('crosscheck failed', err);
+            res.status(500).json({ error: err.message || String(err) });
+        }
     });
 
     /**
@@ -407,7 +468,7 @@ function initialize(middlewareOpts) {
                 String(req.query.branch || 'master'), String(req.query.scope || ''), middlewareOpts.getUserId(req));
             const current = resolveLlm(middlewareOpts.gmeConfig);
             const handler = nl.createMCPHandler({
-                metamodel: { name: 'Draft', rootType: project.scope, nodes: project.types },
+                metamodel: { name: 'Draft', rootType: project.scope, nodes: typesInScope(project.types, project.scope) },
                 rootType: project.scope,
                 existingConstraints: project.text,
                 compile: project.compile,
@@ -455,5 +516,6 @@ module.exports = {
     resolveLlm: resolveLlm,
     leanReader: leanDraft.leanReader,
     compilerFor: compilerFor,
+    typesInScope: typesInScope,
     scopeOf: scopeOf
 };

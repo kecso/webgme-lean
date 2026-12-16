@@ -533,6 +533,10 @@ config.rest.components.leanllm.options = {
 
 `baseUrl` is the `/v1` root. The router posts to `{baseUrl}/chat/completions`. `LLM_BACKEND`, `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY` override those fields when they are set. Those are the same names gmebot's router reads.
 
+The server reads the metamodel from the open branch and tells the language model only about concepts that can
+occur in the scope (220 of ALC's 497 for `Assurance`, about 19,000 tokens). The model needs a context that
+large: choose a narrow scope, or set a larger one.
+
 #### Cross-check
 
 `checkers` in the same `llm` settings names the models to ask, for example `['qwen3-coder:30b', 'gemma4:31b']`

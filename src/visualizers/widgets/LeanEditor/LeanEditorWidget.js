@@ -919,14 +919,9 @@ define([
                     status.textContent = 'Write a description first.';
                     return;
                 }
-                vocab = metaLean.vocabulary(self._client);
+                vocab = self._requestDomain();
                 status.textContent = 'Generating…';
-                self._postJson('/leanllm/translate', {
-                    description: description,
-                    existing: self.getContent(),
-                    rootType: vocab.rootType,
-                    types: vocab.types
-                }).then(function (result) {
+                self._postJson('/leanllm/translate', Object.assign({description: description}, vocab)).then(function (result) {
                     status.innerHTML = '';
                     var accepted = result.body && result.body.success !== false && result.body.constraint &&
                         !(result.body.validationErrors && result.body.validationErrors.length);
@@ -961,10 +956,9 @@ define([
                     var opinion = document.createElement('div');
                     status.appendChild(opinion);
                     status.appendChild(insert);
-                    self._showCrossCheck(opinion, {
-                        description: description, constraint: result.body.constraint,
-                        existing: self.getContent(), types: vocab.types
-                    });
+                    self._showCrossCheck(opinion, Object.assign({
+                        description: description, constraint: result.body.constraint
+                    }, vocab));
                 }).catch(function (err) {
                     status.innerHTML = '';
                     var error = document.createElement('div');
@@ -974,6 +968,20 @@ define([
                 });
             });
         });
+    };
+
+    // The server reads the metamodel from the open branch. A model without a branch has to send it along.
+    LeanEditorWidget.prototype._requestDomain = function () {
+        var vocabulary = metaLean.vocabulary(this._client);
+        var branch = this._client.getActiveBranchName();
+        var domain = {existing: this.getContent(), rootType: vocabulary.rootType};
+        if (branch) {
+            domain.projectId = this._client.getActiveProjectId();
+            domain.branch = branch;
+        } else {
+            domain.types = vocabulary.types;
+        }
+        return domain;
     };
 
     // Whether the rule says what was asked for, as other language models see it. Lean cannot tell.

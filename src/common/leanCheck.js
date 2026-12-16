@@ -896,7 +896,8 @@
         var left;
         var right;
         if (expr.k === 'bool') {
-            return expr.v ? 'True' : 'False';
+            // ALC has concepts named True and False, which would be found first.
+            return expr.v ? '_root_.True' : '_root_.False';
         }
         if (expr.k === 'not') {
             return '¬(' + translateProp(expr.expr, env, types, scopeType) + ')';

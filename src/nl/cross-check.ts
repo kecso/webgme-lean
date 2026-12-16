@@ -54,7 +54,7 @@ function describeType(type: TypeDefinition): string {
     '; sets ' + list(type.sets.map(item => item.name));
 }
 
-const SYNTAX = `In this language descendants(T) is every T in the model, descendants(T, x) every T inside x, x.a an attribute, x->p a pointer, x[s] a set, "one" means exactly one, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular. A connection points from src to dst.`;
+const SYNTAX = `In this language descendants(T) is the list of every T in the model itself (not of what is inside a T), and descendants(T, x) every T inside x. x.a is an attribute of x, and x.a != "" says that it has a value. x.parent is the element that contains x. x->p is a pointer, x[s] a set. "one" means exactly one that fits the condition, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular; a further Type->p says that a Type on the way stands for what its p points to. A connection points from src to dst.`;
 
 export function crossCheckPrompt(description: string, constraint: string, domain: DomainDSL, notes: string[]): string {
   const rule = bareRule(constraint);
@@ -74,7 +74,7 @@ export function readCrossCheck(answer: string): CrossCheck {
   const reason = [...String(answer || '').matchAll(/REASON:\W*(.+)/gi)].pop();
   return {
     doubt: verdict ? verdict[1].toUpperCase() === 'DIFFERENT' : null,
-    reason: reason ? reason[1].replace(/[*_\s]+$/, '').slice(0, 400) : ''
+    reason: reason ? reason[1].replace(/\W*ANSWER:.*$/i, '').replace(/[*_\s]+$/, '').slice(0, 400) : ''
   };
 }
 

@@ -11910,6 +11910,7 @@ var NLConstraintTranslator = class {
     try {
       let prompt = this.buildTranslationPrompt(naturalLanguage, context);
       let attempt = 0;
+      let problem = "";
       while (attempt <= REPAIR_ATTEMPTS) {
         const rawOutput = await this.llmProvider.complete(prompt, systemPrompt);
         const parsed = this.parseTranslationResponse(rawOutput);
@@ -11939,11 +11940,12 @@ var NLConstraintTranslator = class {
           };
         }
         attempt += 1;
+        problem = validation.errors[0] || "";
         prompt = this.buildRepairPrompt(naturalLanguage, parsed.constraint, validation.errors);
       }
       return {
         success: false,
-        validationErrors: ["That could not be written as a constraint. Try describing it another way."]
+        validationErrors: ["That could not be written as a constraint. Try describing it another way." + (problem ? " The last draft was refused: " + problem : "")]
       };
     } catch (error) {
       return {
@@ -12291,7 +12293,7 @@ function describeType(type) {
   const list = (items) => items.join(", ") || "none";
   return type.name + (type.baseType ? ` (a kind of ${type.baseType})` : "") + ": attributes " + list(type.attributes.map((item) => item.name)) + "; pointers " + list(type.pointers.map((item) => item.name + " to " + item.targetTypes.join("/"))) + "; sets " + list(type.sets.map((item) => item.name));
 }
-var SYNTAX = `In this language descendants(T) is every T in the model, descendants(T, x) every T inside x, x.a an attribute, x->p a pointer, x[s] a set, "one" means exactly one, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular. A connection points from src to dst.`;
+var SYNTAX = `In this language descendants(T) is the list of every T in the model itself (not of what is inside a T), and descendants(T, x) every T inside x. x.a is an attribute of x, and x.a != "" says that it has a value. x.parent is the element that contains x. x->p is a pointer, x[s] a set. "one" means exactly one that fits the condition, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular; a further Type->p says that a Type on the way stands for what its p points to. A connection points from src to dst.`;
 function crossCheckPrompt(description, constraint, domain, notes) {
   const rule = bareRule(constraint);
   return [
@@ -12307,7 +12309,7 @@ function readCrossCheck(answer) {
   const reason = [...String(answer || "").matchAll(/REASON:\W*(.+)/gi)].pop();
   return {
     doubt: verdict ? verdict[1].toUpperCase() === "DIFFERENT" : null,
-    reason: reason ? reason[1].replace(/[*_\s]+$/, "").slice(0, 400) : ""
+    reason: reason ? reason[1].replace(/\W*ANSWER:.*$/i, "").replace(/[*_\s]+$/, "").slice(0, 400) : ""
   };
 }
 async function crossCheck(input) {

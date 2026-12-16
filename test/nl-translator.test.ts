@@ -335,7 +335,7 @@ describe('translate repair', () => {
     expect(result.success).toBe(false);
     expect(result.constraint).toBeUndefined();
     expect(result.validationErrors).toEqual([
-      'That could not be written as a constraint. Try describing it another way.'
+      expect.stringMatching(/^That could not be written as a constraint\..*The last draft was refused: Expected/)
     ]);
   });
 });

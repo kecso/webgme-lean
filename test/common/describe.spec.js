@@ -98,4 +98,19 @@ describe('drafting a constraint from a description', function () {
         assert.strictEqual(leanllm.scopeOf('constraintset S for Area\n', TYPES, 'Plant'), 'Area');
         assert.strictEqual(leanllm.scopeOf('constraintset S for Nothing\n', TYPES, 'Plant'), 'Plant');
     });
+
+    it('tells the language model only about concepts that can occur in the scope', function () {
+        var types = TYPES.concat([concept('SmallTank', {baseType: 'Tank'}), concept('Office')]);
+        function names(scope) { return leanllm.typesInScope(types, scope).map(function (type) { return type.name; }); }
+        assert.deepStrictEqual(names('Plant'), ['FCO', 'Plant', 'Area', 'Tank', 'Alarm', 'SmallTank']);
+        assert.deepStrictEqual(names('Tank'), ['FCO', 'Tank']);
+        assert.strictEqual(names('Nothing').length, types.length);
+    });
+
+    it('compiles true in a metamodel that has a concept named True', function () {
+        this.timeout(120000);
+        return leanllm.compilerFor(TYPES.concat([concept('True'), concept('False')]), 'Plant')(
+            'constraint Watched [error]\nforall t in descendants(Tank): exists a in descendants(Alarm) where a->tank == t: true'
+        ).then(function (report) { assert.strictEqual(report.status, 'compiled', report.errors.join()); });
+    });
 });

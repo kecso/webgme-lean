@@ -169,6 +169,7 @@ export class NLConstraintTranslator {
     try {
       let prompt = this.buildTranslationPrompt(naturalLanguage, context);
       let attempt = 0;
+      let problem = '';
 
       while (attempt <= REPAIR_ATTEMPTS) {
         const rawOutput = await this.llmProvider.complete(prompt, systemPrompt);
@@ -202,12 +203,14 @@ export class NLConstraintTranslator {
         }
 
         attempt += 1;
+        problem = validation.errors[0] || '';
         prompt = this.buildRepairPrompt(naturalLanguage, parsed.constraint, validation.errors);
       }
 
       return {
         success: false,
-        validationErrors: ['That could not be written as a constraint. Try describing it another way.']
+        validationErrors: ['That could not be written as a constraint. Try describing it another way.' +
+          (problem ? ' The last draft was refused: ' + problem : '')]
       };
 
     } catch (error) {
