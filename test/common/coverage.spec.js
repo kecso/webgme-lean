@@ -67,8 +67,8 @@ var HANDLED = 'forall a in descendants(Alarm): (exists p in descendants(Person):
     '(exists r in descendants(Robot): r in a[handledBy])';
 var ALL = {'/x/n/f': ['/x/ann'], '/x/n/g': ['/x/ann', '/x/bot'], '/x/s/f': ['/x/bot']};
 
-function build(nodes, rule, options) {
-    var dsl = leanFix.generateDomainDSL({name: 'Plant', rootType: 'Plant', nodes: leanCheck.metamodelNodes(language)});
+function build(nodes, rule, options, meta) {
+    var dsl = leanFix.generateDomainDSL({name: 'Plant', rootType: 'Plant', nodes: leanCheck.metamodelNodes(meta || language)});
     var types = {};
     dsl.typeDefinitions.forEach(function (type) {
         types[type.name] = type;
@@ -89,8 +89,8 @@ function lean(source) {
 }
 
 // 'proved', or the ids of the nodes that break the rule.
-function check(nodes, rule, options) {
-    var program = build(nodes, rule, options);
+function check(nodes, rule, options, meta) {
+    var program = build(nodes, rule, options, meta);
     assert.strictEqual(program.ok, true, program.error);
     var run = lean(program.source);
     var results = leanCheck.theoremResults({
@@ -107,6 +107,25 @@ function check(nodes, rule, options) {
 
 describe('coverage (docs/lean-encoding.md#coverage)', function () {
     this.timeout(60000);
+
+    it('ranges over a concept and the concepts that extend it', function () {
+        var sub = JSON.parse(JSON.stringify(language));
+        sub.concepts['/s'] = Object.assign(concept('/s', 'Surgeon'), {base: '/p', key: 'Surgeon'});
+        sub.concepts['/m'].children.targets.push({path: '/s', name: 'Surgeon', key: 'Surgeon', min: 0, max: null});
+        var nodes = plant(ALL);
+        nodes[0].children.push('/x/sue');
+        nodes.push({id: '/x/sue', name: 'sue', metaType: 'Surgeon', attributes: {}, pointers: {}, sets: {}, children: []});
+        assert.strictEqual(check(nodes, 'forall p in Person: p.name != ""', null, sub), 'proved');
+        assert.deepStrictEqual(check(nodes, 'forall p in Person: p.name != "sue"', null, sub), ['/x/sue']);
+    });
+
+    it('accepts a metamodel where every concept may hold children', function () {
+        var full = JSON.parse(JSON.stringify(language));
+        Object.keys(full.concepts).forEach(function (path) {
+            full.concepts[path].children = full.concepts[path].children || JSON.parse(JSON.stringify(full.concepts['/z'].children));
+        });
+        assert.strictEqual(check(plant(ALL), HANDLED, null, full), 'proved');
+    });
 
     it('checks a node with hundreds of children', function () {
         var lamps = Array.from({length: 200}, function (_, i) { return '/x/lamp' + i; });

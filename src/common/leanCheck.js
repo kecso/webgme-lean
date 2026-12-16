@@ -243,7 +243,7 @@
         Object.keys(contained).forEach(function (childName) {
             if (childName !== typeName && isSubtype(types, childName, typeName)) {
                 parts.push('(((_Contained.children (child := ' + leanIdent(childName) + ') ' +
-                    modelName + ').map fun n => (n : ' + leanIdent(typeName) + ')))');
+                    modelName + ').map fun (n : ' + leanIdent(childName) + ') => (n : ' + leanIdent(typeName) + ')))');
             }
         });
         if (!contained[typeName]) {

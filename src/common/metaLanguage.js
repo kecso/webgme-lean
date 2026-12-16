@@ -71,11 +71,10 @@ var FUNCTIONS = [
 
 var NAVIGATION = ['children', 'parent', 'siblings'];
 
+// A bound the META does not set is null. WebGME writes it as -1, and some older projects as text.
 function cardinality(value) {
-    if (value === undefined || value === null || value === -1) {
-        return null;
-    }
-    return value;
+    var bound = value === null || value === '' ? NaN : Number(value);
+    return bound >= 0 ? bound : null;
 }
 
 function copyMeta(value) {

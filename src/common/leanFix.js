@@ -761,15 +761,19 @@ var WebGMELeanFix = (() => {
       lines.push("");
       lines.push("def allowed (parent child : _Type) : Bool :=");
       lines.push("  match parent with");
+      let holdsNothing = false;
       for (const concept of allConcepts) {
         const rules = effectiveContainments(concept);
         if (rules.length === 0) {
+          holdsNothing = true;
           continue;
         }
         const checks = rules.map((rule) => `isA child .${ctorIdent(rule.childType)}`);
         lines.push(`  | .${ctorIdent(concept.name)} => ${checks.join(" || ")}`);
       }
-      lines.push("  | _ => false");
+      if (holdsNothing) {
+        lines.push("  | _ => false");
+      }
       lines.push("");
       lines.push("def countOfType (ids : List _NodeId) (want : _Type) (resolve : _NodeId \u2192 Option _Type) : Nat :=");
       lines.push("  ids.foldl (fun acc id =>");
