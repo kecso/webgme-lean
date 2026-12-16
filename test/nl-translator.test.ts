@@ -358,7 +358,7 @@ describe('Domain Context', () => {
       expect(context.syntaxReference).toContain('forall');
       expect(context.syntaxReference).toContain('exists');
       expect(context.syntaxReference).toContain('implies');
-      expect(context.syntaxReference).toContain('not (exists trans in Transition:');
+      expect(context.syntaxReference).toContain('not (exists trans in descendants(Transition):');
       expect(context.syntaxReference).toContain('Do not write `not exists`');
     });
 

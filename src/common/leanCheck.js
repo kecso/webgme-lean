@@ -226,7 +226,8 @@
             }
         }
         if (!hosts.length) {
-            throw new Error(typeName + ' is not contained in ' + scopeType + '.');
+            throw new Error(typeName + ' is not contained in ' + scopeType + ' directly. For every ' + typeName +
+                ' at any depth, write descendants(' + typeName + ').');
         }
         return hosts;
     }
@@ -260,7 +261,8 @@
             }
         }
         if (!parts.length) {
-            throw new Error(typeName + ' is not contained in ' + scopeType + '.');
+            throw new Error(typeName + ' is not contained in ' + scopeType + ' directly. For every ' + typeName +
+                ' at any depth, write descendants(' + typeName + ').');
         }
         if (parts.length === 1) {
             return parts[0];

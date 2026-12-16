@@ -92,13 +92,16 @@ export function translateText(input: {
   rootType?: string;
   types?: VocabType[];
   complete: (prompt: string, systemPrompt?: string) => Promise<string>;
+  /** Problems of a draft that parses, such as a form that Lean cannot check. They are sent back for repair. */
+  check?: (constraint: string) => string[];
 }) {
   const provider: LLMProvider = { complete: input.complete };
   const translator = new NLConstraintTranslator({
     domainDSL: vocabularyToDSL(input.rootType, input.types),
     llmProvider: provider,
     existingConstraints: input.existing || '',
-    rootType: input.rootType
+    rootType: input.rootType,
+    check: input.check
   });
   return translator.translate(input.description);
 }

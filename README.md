@@ -524,7 +524,7 @@ The Constraint Manager toolbar holds the scope, the editor actions, and validati
 
 **Explain** reads the constraint at the cursor and shows a sentence. The button stays disabled until the cursor is inside a constraint. That call does not use a model.
 
-**Describe** opens a dialog. The description is sent to `POST /leanllm/translate`, which calls an OpenAI-compatible chat endpoint and can insert the constraint it returns. The button stays disabled until `GET /leanllm/status` can reach the configured model.
+**Describe** opens a dialog. The description is sent to `POST /leanllm/translate`, which calls an OpenAI-compatible chat endpoint and can insert the constraint it returns. A draft that Lean cannot state is sent back to the model with the reason, at most twice. With an accepted draft the dialog shows what it means for every model, when its form is known ([docs/lean-encoding.md](docs/lean-encoding.md#for-every-model)). That sentence comes from the constraint, not from the model. Nothing checks that the draft is what you asked for: read it, and try it on a model that should fail. The button stays disabled until `GET /leanllm/status` can reach the configured model.
 
 **Validate** checks that the constraint text parses and that every concept, attribute, pointer, and set it names exists in the META.
 

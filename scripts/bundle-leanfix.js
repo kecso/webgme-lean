@@ -1,5 +1,5 @@
 /**
- * Rebuilds src/common/leanFix.js from src/generator/leanFix.ts. The bundle is committed so the
+ * Rebuilds src/common/leanFix.js from src/generator/leanFix.ts, and the server's nl-bundle.js. The bundle is committed so the
  * WebGME client and plugins can load it without a TypeScript step:
  *
  *   npm run bundle
@@ -38,3 +38,14 @@ var text = '(function (root, factory) {\n' +
 
 fs.writeFileSync(out, text);
 console.log('wrote ' + path.relative(root, out));
+
+// The server side of Describe and Explain.
+var nl = path.join(root, 'src/routers/leanllm/nl-bundle.js');
+esbuild.buildSync({
+    entryPoints: [path.join(root, 'src/routers/leanllm/nl-entry.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile: nl
+});
+console.log('wrote ' + path.relative(root, nl));

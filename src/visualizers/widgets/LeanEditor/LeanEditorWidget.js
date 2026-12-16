@@ -942,7 +942,8 @@ define([
                     var preview = document.createElement('pre');
                     preview.textContent = result.body.constraint;
                     var note = document.createElement('p');
-                    note.textContent = result.body.explanation || '';
+                    // What the draft says, from its form. The model's own explanation is no check of it.
+                    note.textContent = (result.body.meanings || []).join(' ') || result.body.explanation || '';
                     var insert = actionButton('btn btn-xs btn-success', 'Insert');
                     insert.addEventListener('click', function () {
                         self._insertText(result.body.constraint);

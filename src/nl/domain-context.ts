@@ -43,13 +43,13 @@ Your task is to translate between natural language descriptions and a domain-spe
 
 This domain has the following types: ${typeNames}
 
-The constraint language uses first-order logic with quantifiers (forall, exists) and supports:
+The constraint language uses first-order logic with quantifiers (forall, exists, one) and supports:
 - Navigation through attributes (node.attrName)
 - Navigation through pointers (node->ptrName) - use arrow notation to avoid ambiguity with attributes
 - Navigation through sets (node[setName])
 - Logical operators (and, or, not, implies)
 - Comparison operators (==, !=, <, <=, >, >=)
-- Built-in functions (count, isEmpty, all, any, unique, reachableVia, reachableBy, connected, pointingTo)
+- Built-in functions (count, isEmpty, unique, descendants, supported)
 
 When translating natural language to constraints:
 1. Identify the types and relationships mentioned
@@ -80,21 +80,30 @@ constraint <ConstraintName> [severity]
 \`\`\`
 
 ### Quantifiers
+\`descendants(<Type>)\` is every \`<Type>\` at any depth below the checked node. Use it unless the description
+says "directly". A bare \`<Type>\` is only the direct children of the checked node, and misses the rest.
+\`descendants(<Type>, m)\` is every \`<Type>\` below one particular node \`m\`.
 The colon starts the body. where is a filter and always comes before the colon. Do not write where in place of the colon.
 
 \`\`\`
-forall <var> in <Type>: <body>
-exists <var> in <Type>: <body>
-forall <var> in <Type> where <filter>: <body>
-exists <var> in <Type> where <filter>: <body>
+forall <var> in descendants(<Type>): <body>
+exists <var> in descendants(<Type>): <body>
+one <var> in descendants(<Type>): <body>
+forall <var> in descendants(<Type>) where <filter>: <body>
 \`\`\`
 
-not, and, or, and implies apply to expressions. A quantifier used as an expression is written in parentheses.
+\`one\` says that the body holds for exactly one of them. A quantifier ranges over one type: for "an A or a B",
+join two quantifiers with \`or\`.
+
+not, and, or, and implies apply to expressions. A quantifier used as an expression is written in parentheses,
+on both sides of and, or and implies.
 
 \`\`\`
-forall init in InitState:
-  not (exists trans in Transition:
-    trans->dst == init)
+forall init in descendants(InitState):
+  not (exists trans in descendants(Transition): trans->dst == init)
+
+forall x in descendants(Item):
+  (exists a in descendants(First): a->target == x) or (exists b in descendants(Second): b->target == x)
 \`\`\`
 
 Do not write \`not exists\` or \`forall init in InitState where\` when the next part is the body.
@@ -110,7 +119,6 @@ Do not write \`not exists\` or \`forall init in InitState where\` when the next 
 - Set: \`node[setName]\` (e.g., \`container[members]\`)
 - Children: \`node.children\`
 - Parent: \`node.parent\`
-- Siblings: \`node.siblings\`
 
 Note: Dot notation (.) is reserved for attributes only. Use arrow notation (->) for pointers
 to avoid ambiguity when attribute and pointer names might clash.
@@ -118,13 +126,11 @@ to avoid ambiguity when attribute and pointer names might clash.
 ### Built-in Functions
 - \`count(collection)\` - Number of elements
 - \`isEmpty(collection)\` - Check if empty
-- \`all(collection, predicate)\` - All elements satisfy predicate
-- \`any(collection, predicate)\` - Some element satisfies predicate
-- \`unique(collection, attr)\` - Attribute values are unique
-- \`reachableVia(src, dst, ConnType, "srcPtr", "dstPtr")\` - Path exists through connection objects
-- \`reachableBy(src, dst, "ptrName")\` - Path exists via pointer chain
-- \`connected(a, b, "ptrName")\` - Direct connection exists
-- \`pointingTo(node, Type, "ptrName")\` - Find nodes whose pointer targets this node
+- \`unique(collection, attr)\` - Attribute values are unique, as in \`unique(descendants(Item), code)\`
+- \`supported(node, Connection, End)\` - Every chain of Connection objects (which have \`src\` and \`dst\`
+  pointers) that starts at node leads on until it reaches an End, and none runs in a circle. Use it for
+  "is backed by", "ends in", "leads to in the end". When a reference object stands for the node its
+  pointer names, add it: \`supported(node, Connection, End, Reference->pointer)\`
 
 ### Severity Levels
 - \`[error]\` - Model is invalid if constraint fails
@@ -196,8 +202,8 @@ function generateExamples(dsl: DomainDSL): string {
     examples.push('**Constraint:**');
     examples.push('```');
     examples.push(`constraint Unique${typeName}Names [error]`);
-    examples.push(`forall e1 in ${typeName}:`);
-    examples.push(`  forall e2 in ${typeName} where e1.name == e2.name:`);
+    examples.push(`forall e1 in descendants(${typeName}):`);
+    examples.push(`  forall e2 in descendants(${typeName}) where e1.name == e2.name:`);
     examples.push('    e1 == e2');
     examples.push('```');
     
@@ -209,7 +215,7 @@ function generateExamples(dsl: DomainDSL): string {
       examples.push('**Constraint:**');
       examples.push('```');
       examples.push(`constraint ${typeName}Has${capitalize(attr.name)} [error]`);
-      examples.push(`forall e in ${typeName}: e.${attr.name} != ""`);
+      examples.push(`forall e in descendants(${typeName}): e.${attr.name} != ""`);
       examples.push('```');
     }
     
@@ -221,7 +227,7 @@ function generateExamples(dsl: DomainDSL): string {
       examples.push('**Constraint:**');
       examples.push('```');
       examples.push(`constraint ${typeName}Has${capitalize(ptr.name)} [error]`);
-      examples.push(`forall e in ${typeName}: e->${ptr.name} != null`);
+      examples.push(`forall e in descendants(${typeName}): e->${ptr.name} != null`);
       examples.push('```');
     }
     
@@ -231,7 +237,7 @@ function generateExamples(dsl: DomainDSL): string {
     examples.push('**Constraint:**');
     examples.push('```');
     examples.push(`constraint ${typeName}Exists [error]`);
-    examples.push(`exists e in ${typeName}: true`);
+    examples.push(`exists e in descendants(${typeName}): true`);
     examples.push('```');
   }
   

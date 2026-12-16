@@ -15,6 +15,8 @@
 
 const express = require('express');
 const nl = require('./nl-bundle');
+const leanFix = require('../../common/leanFix');
+const leanCheck = require('../../common/leanCheck');
 
 const router = express.Router();
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000/v1';
@@ -195,6 +197,31 @@ async function chatComplete(settings, prompt, systemPrompt) {
     }
 }
 
+/**
+ * States a draft in Lean without running it: the problems that keep it from being checked, or what it
+ * would mean for every model, in sentences that come from its form and not from the language model.
+ */
+function leanReader(types, scope) {
+    const dsl = leanFix.generateDomainDSL({ name: 'Draft', rootType: scope, nodes: types });
+    const byName = {};
+    dsl.typeDefinitions.forEach(function (type) { byName[type.name] = type; });
+    return function (constraint) {
+        const body = constraint.replace(/^\s*constraintset\b.*$/m, '');
+        return leanCheck.buildProgram({
+            domainSource: 'namespace Draft', scopeType: scope, types: byName, rootId: '/',
+            text: 'constraintset Draft for ' + (/^[A-Za-z_]\w*$/.test(scope) ? scope : '«' + scope + '»') + '\n' + body,
+            nodes: [{ id: '/', name: '', metaType: scope, attributes: {}, pointers: {}, sets: {}, children: [] }]
+        });
+    };
+}
+
+// The concept that the constraint set in the editor is for, when it names one.
+function scopeOf(existing, types, rootType) {
+    const named = /^\s*constraintset\s+\S+\s+for\s+(?:«([^»\n]*)»|(\S+))/m.exec(existing || '');
+    const name = named && (named[1] || named[2]);
+    return types.some(function (type) { return type && type.name === name; }) ? name : rootType;
+}
+
 function initialize(middlewareOpts) {
     const logger = middlewareOpts.logger.fork('leanllm');
     const ensureAuthenticated = middlewareOpts.ensureAuthenticated;
@@ -262,15 +289,26 @@ function initialize(middlewareOpts) {
             return;
         }
         try {
+            const types = Array.isArray(req.body.types) ? req.body.types : [];
+            const existing = typeof req.body.existing === 'string' ? req.body.existing : '';
+            const scope = scopeOf(existing, types, typeof req.body.rootType === 'string' ? req.body.rootType : '');
+            const read = types.some(function (type) { return type && type.name === scope; }) && leanReader(types, scope);
             const result = await nl.translateText({
                 description: description,
-                existing: typeof req.body.existing === 'string' ? req.body.existing : '',
-                rootType: typeof req.body.rootType === 'string' ? req.body.rootType : '',
-                types: Array.isArray(req.body.types) ? req.body.types : [],
+                existing: existing,
+                rootType: scope,
+                types: types,
+                check: read ? function (constraint) {
+                    const program = read(constraint);
+                    return program.ok ? [] : [program.error];
+                } : undefined,
                 complete: function (prompt, systemPrompt) {
                     return chatComplete(current, prompt, systemPrompt);
                 }
             });
+            if (result && result.success && read) {
+                result.meanings = read(result.constraint).general.map(function (item) { return item.meaning; });
+            }
             res.status(result && result.success ? 200 : 422).json(result);
         } catch (err) {
             logger.error('translate failed', err);
@@ -299,5 +337,7 @@ module.exports = {
     router: router,
     start: start,
     stop: stop,
-    resolveLlm: resolveLlm
+    resolveLlm: resolveLlm,
+    leanReader: leanReader,
+    scopeOf: scopeOf
 };
