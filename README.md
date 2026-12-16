@@ -309,7 +309,7 @@ forall t in Transition:
 ### Prerequisites
 
 - Node.js >= 18
-- [elan](https://lean-lang.org/install/) and Lean 4.12.0, pinned by `lean/lean-toolchain`
+- [elan](https://lean-lang.org/install/) and Lean 4.37.0, pinned by `lean/lean-toolchain`
 
 ### Setup
 
@@ -335,7 +335,7 @@ npm test
 
 Install [elan](https://lean-lang.org/install/). Open a new terminal afterward so `~/.elan/bin` is on `PATH`. `lake: command not found` means that directory is not on `PATH` yet.
 
-The first command downloads the toolchain named in `lean/lean-toolchain` (Lean 4.12.0):
+The first command downloads the toolchain named in `lean/lean-toolchain` (Lean 4.37.0):
 
 ```bash
 cd lean
@@ -383,7 +383,7 @@ const leanCode = translateConstraintSet(constraintSet, domainDSL);
 
 - **[Constraint Tutorial](docs/constraint-tutorial.md)** — Complete guide to writing constraints with examples
 - **[Lean encoding](docs/lean-encoding.md)** — How a WebGME metamodel becomes the generated Lean program, including containment
-- **[Checking examples](docs/checking-examples.md)** — How to run the `.lean` examples with Lean 4.12.0
+- **[Checking examples](docs/checking-examples.md)** — How to run the `.lean` examples with Lean 4.37.0
 - **[Incremental checking](docs/incremental-checking.md)** — Reuse Domain.olean when META/constraint defs are fixed
 - **[Datalog incrementality](docs/datalog-incrementality.md)** — Edit-time deltas via DDlog/FORMULA; Lean stays a typed prover, not a fact store
 - **[DSL Reference](#constraint-language)** — Quick reference for the constraint language

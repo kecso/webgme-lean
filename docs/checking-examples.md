@@ -2,7 +2,7 @@
 
 Example programs are `.lean` files. A `.md` file beside one is the narrative. Lean checks the `.lean` file.
 
-The library in `lean/` is pinned to Lean 4.12.0 by `lean/lean-toolchain`. The examples are self-contained: they do not import that library, and they use the same Lean version.
+The library in `lean/` is pinned to Lean 4.37.0 by `lean/lean-toolchain`. The examples are self-contained: they do not import that library, and they use the same Lean version.
 
 ## Setup
 
@@ -31,7 +31,7 @@ Any other self-contained `.lean` file is checked the same way. Pass its path to 
 From outside `lean/`, the same toolchain can be selected explicitly:
 
 ```sh
-elan run leanprover/lean4:v4.12.0 lean examples/statechart/Counter.lean
+elan run leanprover/lean4:v4.37.0 lean examples/statechart/Counter.lean
 ```
 
 ## Check the library
@@ -67,7 +67,7 @@ In this project, constraint “checking” is almost entirely the first mode. Th
 `theorem C_holds : C checkedModel := by decide` asks Lean to **decide** it during checking (see
 [lean-encoding.md](lean-encoding.md#constraints)). That evaluation *is* the computation — there is
 no second phase that loads a model and calls `main`. META rules are still `Bool` definitions
-checked with `… = true := rfl`.
+checked with `… = true := by decide`.
 
 So today there is little “execution” in the ordinary sense: the executable story
 would be a Lean program that reads a model (JSON, etc.) at runtime and `#eval`s or

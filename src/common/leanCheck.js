@@ -1003,7 +1003,7 @@
                 list = expr.condition ? '(' + domain.list + '.filter fun ' + leanIdent(expr.variable) + ' => decide ' +
                     wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : domain.list;
                 return offenders(expr.body, next, types, scopeType).map(function (ids) {
-                    return '(' + list + '.bind fun ' + leanIdent(expr.variable) + ' => ' + ids + ')';
+                    return '(' + list + '.flatMap fun ' + leanIdent(expr.variable) + ' => ' + ids + ')';
                 });
             }
             body = translateProp(expr.body, next, types, scopeType);
@@ -1351,7 +1351,7 @@
                 }
                 theorem = leanIdent(rule.name + (term === 'checkedModel' ? '_holds' : '_' + term + '_holds'));
                 args = rule.needsResolve ? term + ' resolve' : term;
-                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := rfl');
+                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := by decide');
             });
         });
         return lines;
@@ -1498,12 +1498,12 @@
         '-- The nodes exactly `depth` levels below node `i`.',
         'def _layer (kids : Nat → List Nat) : Nat → Nat → List Nat',
         '  | 0, i => [i]',
-        '  | depth + 1, i => (kids i).bind (_layer kids depth)',
+        '  | depth + 1, i => (kids i).flatMap (_layer kids depth)',
         '',
         '-- Node `i` and the nodes below it, fewer than `fuel` levels down, each parent before its children.',
         'def _subtree (kids : Nat → List Nat) : Nat → Nat → List Nat',
         '  | 0, _ => []',
-        '  | fuel + 1, i => i :: (kids i).bind (_subtree kids fuel)',
+        '  | fuel + 1, i => i :: (kids i).flatMap (_subtree kids fuel)',
         ''
     ];
 
@@ -1589,10 +1589,10 @@
         for (start = 0; start < ordered.length; start += FAITHFUL_BLOCK) {
             chunks.push('theorem ' + leanIdent('_kids_faithful_' + start) + ' : ∀ i ∈ List.range\' ' + start + ' ' +
                 Math.min(FAITHFUL_BLOCK, ordered.length - start) +
-                ', ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide');
+                ', ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide +kernel');
             chunks.push('');
         }
-        chunks.push('theorem _descendants_complete : _layer _kids _depth _root = [] := by decide');
+        chunks.push('theorem _descendants_complete : _layer _kids _depth _root = [] := by decide +kernel');
         chunks.push('');
         typeNames.forEach(function (typeName) {
             var target = leanIdent(typeName);
@@ -1643,7 +1643,7 @@
         for (start = 0; start < ordered.length; start += FAITHFUL_BLOCK) {
             chunks.push('theorem ' + leanIdent('_number_faithful_' + start) + ' : ∀ i ∈ List.range\' ' + start + ' ' +
                 Math.min(FAITHFUL_BLOCK, ordered.length - start) +
-                ', _Numbered.number ' + leanIdent(scopeType) + ' (_fco i)._id = some i := by decide');
+                ', _Numbered.number ' + leanIdent(scopeType) + ' (_fco i)._id = some i := by decide +kernel');
             chunks.push('');
         }
         return chunks.join('\n');
@@ -1886,7 +1886,10 @@
         var namespace = (domainSource.match(/^namespace\s+(\S+)/m) || [])[1] || 'Domain';
         var parsed;
         // Lean's default recursion depth is too small for hundreds of nodes, or for one with a hundred children.
-        var modelBody = ['set_option maxRecDepth 100000', ''];
+        // Its work limit is meant for proofs written by hand; a run has a time limit of its own (leanRun).
+        // Rules are settled by a plain `decide`, which says "is false" when a rule is broken. What the generator
+        // states about its own tables goes to the kernel only, which is faster but does not say why it refuses.
+        var modelBody = ['set_option maxRecDepth 100000', 'set_option maxHeartbeats 0', ''];
         var constraintDefs = [];
         var theorems = [];
         var env;
@@ -2166,17 +2169,18 @@
             ? ' and ' + (found.length - OFFENDING_SHOWN) + ' more' : '') + '.';
     }
 
+    // Lean names some of its errors: "error(lean.invalidField): ...". Its hints are about Lean, not the rule.
     function leanErrors(logText) {
         var errors = [];
         var current = null;
         String(logText || '').split(/\r?\n/).forEach(function (line) {
-            var match = /^.*:(\d+):\d+:\s*error:\s*(.*)$/.exec(line);
+            var match = /^.*:(\d+):\d+:\s*error(?:\([^)]*\))?:\s*(.*)$/.exec(line);
             if (match) {
                 current = {line: Number(match[1]), message: match[2], lines: [match[2]]};
                 errors.push(current);
                 return;
             }
-            if (current && line.trim() && line.indexOf(OFFENDING + ' ') !== 0) {
+            if (current && line.trim() && line.indexOf(OFFENDING + ' ') !== 0 && !/^Hint: /.test(line)) {
                 current.lines.push(line);
             }
         });
@@ -2414,7 +2418,9 @@
         var concepts = {FCO: true};
         var errors = {};
         var open = {};
-        var broken = options.finished ? '' : 'Lean did not finish checking the model.';
+        // Lean can be set to stop after a number of errors. What comes after was then not checked.
+        var broken = options.finished && !/maximum number of errors \(/.test(options.log || '') ? '' :
+            'Lean did not finish checking the model.';
         var theorems;
         (options.nodes || []).forEach(function (node) {
             byTerm[nodeTerm(node, options.rootId)] = node;
@@ -2563,7 +2569,7 @@
     // Lean's error about a rule, with the usual cause said in the terms of the rule.
     function refusal(error) {
         var text = error.lines.slice(0, 6).join(' ').slice(0, 400);
-        if (/type mismatch|failed to synthesize/.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
+        if (/type mismatch|failed to synthesize/i.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
             return 'Lean refuses this rule: it compares or uses a value of the wrong kind (text, number, true/false). ' +
                 'Text values are written in quotes. Lean says: ' + text;
         }

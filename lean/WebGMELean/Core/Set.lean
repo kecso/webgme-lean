@@ -1,10 +1,3 @@
-/-!
-# Set Operations for Model Verification
-
-This module provides set-theoretic operations for reasoning about
-collections of nodes, particularly for set members and filtered collections.
--/
-
 import WebGMELean.Core.Model
 
 namespace WebGMELean.Set
@@ -90,3 +83,10 @@ def atLeastOne (nodes : List Node) (pred : Node → Bool) : Bool :=
   count nodes pred ≥ 1
 
 end WebGMELean.Set
+
+/-!
+# Set Operations for Model Verification
+
+This module provides set-theoretic operations for reasoning about
+collections of nodes, particularly for set members and filtered collections.
+-/

@@ -117,6 +117,6 @@ describe('theorems for every model (docs/lean-encoding.md#for-every-model)', fun
         var log = lean(build('forall c in descendants(Claim): ' + OWNED), function (text) {
             return text.replace('o ≠ _removed ∧', 'o = _removed ∧');
         });
-        assert.ok(/type mismatch/.test(log), log);
+        assert.ok(/type mismatch/i.test(log), log);
     });
 });

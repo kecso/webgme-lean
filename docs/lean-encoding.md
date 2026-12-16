@@ -78,7 +78,7 @@ theorem EveryRequirementHasId_holds : EveryRequirementHasId checkedModel := by d
 The theorem's statement is the constraint as a reader would state it, so nothing else needs to be
 trusted about the check: `decide` evaluates the `Decidable` instance, and Lean's kernel checks the
 resulting proof. When the constraint does not hold, Lean reports
-`tactic 'decide' proved that the proposition EveryRequirementHasId checkedModel is false`.
+``Tactic `decide` proved that the proposition EveryRequirementHasId checkedModel is false``.
 
 The translation:
 
@@ -128,8 +128,8 @@ def _root : Nat := 0
 def _depth : Nat := 3               -- levels below the root, plus one
 
 theorem _kids_faithful : ∀ i ∈ List.range 73,
-    ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide
-theorem _descendants_complete : _layer _kids _depth _root = [] := by decide
+    ((_kids i).map fun j => (_fco j)._id) = (_fco i)._containment := by decide +kernel
+theorem _descendants_complete : _layer _kids _depth _root = [] := by decide +kernel
 
 instance : _Descendants Requirements_Model Requirement where
   descendants scope := if scope._id = checkedModel._id then
@@ -264,3 +264,16 @@ verdict.
 ## Where to write constraints
 
 Definitions that come from the metamodel are fixed. Definitions you add go in the highlighted area, after those definitions and before `end Namespace`.
+
+## Changing the version of Lean
+
+`lean/lean-toolchain` names it. The tests do not see everything, so compare the verdicts on a large real model
+before and after. Moving from 4.12.0 to 4.37.0 (December 2026), all tests passed while a check of 1,434 nodes went wrong in two ways:
+
+- Lean stops after 100 errors by default, and a check expects one error per broken rule. The check now runs with
+  `-DmaxErrors=0`, and a log that shows such a stop gives no verdict.
+- The default work limit (`maxHeartbeats`) ended the largest constraint without a verdict. It is off in `Check.lean`; the run has
+  its own time limit.
+
+Lean also names some errors now, as in `error(lean.invalidField):`, and `leanErrors` reads both forms. Constraint theorems still use no
+axioms. The META rule theorems, which used none under 4.12.0, now list Lean's three standard axioms, because of how the new version compiles `match`.

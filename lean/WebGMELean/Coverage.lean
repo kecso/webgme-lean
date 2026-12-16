@@ -82,10 +82,10 @@ theorem of_or {Other : Type} {others : List Other} {covers' : Item → Other →
     cases each a a_in with
     | inl found =>
       have ⟨p, p_in, covers_a⟩ := found
-      exact ⟨.inl p, List.mem_append_left _ (List.mem_map_of_mem _ p_in), covers_a⟩
+      exact ⟨.inl p, List.mem_append_left _ (List.mem_map_of_mem p_in), covers_a⟩
     | inr found =>
       have ⟨q, q_in, covers_a⟩ := found
-      exact ⟨.inr q, List.mem_append_right _ (List.mem_map_of_mem _ q_in), covers_a⟩
+      exact ⟨.inr q, List.mem_append_right _ (List.mem_map_of_mem q_in), covers_a⟩
   · intro covered a a_in
     have ⟨either, either_in, covers_a⟩ := covered a a_in
     cases List.mem_append.mp either_in with
@@ -138,7 +138,7 @@ theorem same_value_same_item {Value : Type} {items : List Item} {value : Item �
     intro distinct x x_in y y_in same
     have ⟨first_new, rest_distinct⟩ := List.pairwise_cons.mp distinct
     have differs : ∀ z ∈ rest, value first ≠ value z := fun z z_in =>
-      first_new _ (List.mem_map_of_mem value z_in)
+      first_new _ (List.mem_map_of_mem (f := value) z_in)
     cases List.mem_cons.mp x_in with
     | inl x_first =>
       cases List.mem_cons.mp y_in with
@@ -166,7 +166,7 @@ theorem exactlyOne_iff {providers : List Provider} {P : Provider → Prop} [Deci
   have mem : ∀ p, p ∈ providers.filter (fun p => decide (P p)) ↔ p ∈ providers ∧ P p := by
     intro p; simp [List.mem_filter]
   have nodup : (providers.filter fun p => decide (P p)).Nodup :=
-    List.Pairwise.sublist (List.filter_sublist _) distinct
+    List.Pairwise.sublist List.filter_sublist distinct
   unfold ExactlyOne
   generalize providers.filter (fun p => decide (P p)) = found at mem nodup
   constructor
@@ -181,9 +181,9 @@ theorem exactlyOne_iff {providers : List Provider} {P : Provider → Prop} [Deci
     match found, (mem p).mpr ⟨p_in, holds⟩ with
     | [_], _ => rfl
     | first :: second :: rest, _ =>
-      have first_ok := (mem first).mp (List.mem_cons_self _ _)
-      have second_ok := (mem second).mp (List.mem_cons_of_mem _ (List.mem_cons_self _ _))
+      have first_ok := (mem first).mp List.mem_cons_self
+      have second_ok := (mem second).mp (List.mem_cons_of_mem _ List.mem_cons_self)
       have same := no_second first first_ok.1 second second_ok.1 first_ok.2 second_ok.2
-      exact absurd same ((List.pairwise_cons.mp nodup).1 second (List.mem_cons_self _ _))
+      exact absurd same ((List.pairwise_cons.mp nodup).1 second List.mem_cons_self)
 
 end WebGMELean

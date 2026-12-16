@@ -159,7 +159,8 @@ define([
         var checkPath = path.join(generatedDir, 'Check.lean');
         var hashPath = path.join(generatedDir, 'modules.hash');
         var hashes = {
-            domain: sha256(program.domainModule),
+            // With the version of Lean: another version cannot read the compiled files.
+            domain: sha256(program.domainModule + fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8')),
             constraints: sha256(program.constraintsModule)
         };
         var stored = {};
@@ -191,11 +192,12 @@ define([
 
         function checkModel(build) {
             var prefix = build ? 'lake build Generated.Constraints && ' : '';
-            return runCommand(['lake', 'env', 'lean', checkPath], leanDir).then(function (lean) {
+            // All errors are wanted: each names a rule that is broken. Lean stops after 100 by default.
+            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', checkPath], leanDir).then(function (lean) {
                 return Object.assign(result(lean.code,
                     ((build && build.stdout) || '') + (lean.stdout || ''),
                     ((build && build.stderr) || '') + (lean.stderr || ''),
-                    prefix + 'lake env lean ' + checkPath), {modelChecked: true});
+                    prefix + 'lake env lean -DmaxErrors=0 ' + checkPath), {modelChecked: true});
             });
         }
 

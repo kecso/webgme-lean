@@ -131,7 +131,7 @@ async function compileDraft(read, constraint, options) {
             return {status: 'not valid', errors: errors, note: '', meanings: []};
         }
         // Lean may also stop without naming a line; then nothing was compiled.
-        if (run.code !== 0 && !/:\d+:\d+: error:/.test(run.stdout + run.stderr)) {
+        if (run.code !== 0 && !/:\d+:\d+: error(\([^)]*\))?:/.test(run.stdout + run.stderr)) {
             return noVerdict('Lean stopped: ' + firstLines(run));
         }
         return {

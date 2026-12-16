@@ -82,7 +82,7 @@ theorem within_succ {n x : Nat} :
     | nil => simp
     | cons first rest =>
       constructor
-      · intro _; exact Or.inr ⟨first, List.mem_cons_self first rest⟩
+      · intro _; exact Or.inr ⟨first, List.mem_cons_self⟩
       · intro _; exact Or.inr rfl
   simp only [within, Bool.and_eq_true, developed, List.all_eq_true, mem_below]
 
@@ -115,7 +115,7 @@ theorem common_steps (items : List Nat) :
   | nil => intro _; exact ⟨0, fun y in_nil => by cases in_nil⟩
   | cons first rest known =>
     intro each
-    have ⟨n, first_ok⟩ := each first (List.mem_cons_self first rest)
+    have ⟨n, first_ok⟩ := each first List.mem_cons_self
     have ⟨m, rest_ok⟩ := known fun y in_rest => each y (List.mem_cons_of_mem first in_rest)
     refine ⟨max n m, fun y y_in => ?_⟩
     cases List.mem_cons.mp y_in with
@@ -350,14 +350,14 @@ leaves every claim above it unsupported, so a list of all unsupported claims hid
 def reached (x : Nat) : List Nat :=
   let rec grow : Nat → List Nat → List Nat
     | 0, seen => seen
-    | steps + 1, seen => grow steps (seen ++ (seen.bind a.below).filter fun y => !seen.contains y).eraseDups
+    | steps + 1, seen => grow steps (seen ++ (seen.flatMap a.below).filter fun y => !seen.contains y).eraseDups
   grow a.arrows.length (a.below x).eraseDups
 
 /-- The unsupported items at or below `items` that are the cause: nothing below them is unsupported
 except `missing` (the end of an arrow that leads nowhere), or they lie on a circle. -/
 def faults (missing : Nat) (items : List Nat) : List Nat :=
   let unsupported := fun y => !a.within a.enough y
-  ((items ++ items.bind a.reached).eraseDups.filter fun x => x != missing && unsupported x).filter fun x =>
+  ((items ++ items.flatMap a.reached).eraseDups.filter fun x => x != missing && unsupported x).filter fun x =>
     ((a.below x).all fun y => y == missing || !unsupported y) || (a.reached x).contains x
 
 end Argument

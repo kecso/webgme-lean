@@ -680,11 +680,11 @@ function buildModules(leanDir, program) {
 function checkModule(leanDir, program) {
     var checkPath = path.join(leanDir, 'Generated/Check.lean');
     fs.writeFileSync(checkPath, program.modelModule);
-    return runCommand(['lake', 'env', 'lean', checkPath], leanDir);
+    return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', checkPath], leanDir);
 }
 
 function oleanTimes(leanDir) {
-    var lib = path.join(leanDir, '.lake/build/lib/Generated');
+    var lib = path.join(leanDir, '.lake/build/lib/lean/Generated');
     return {
         domain: fs.statSync(path.join(lib, 'Domain.olean')).mtimeMs,
         constraints: fs.statSync(path.join(lib, 'Constraints.olean')).mtimeMs
@@ -721,6 +721,22 @@ describe('theoremResults', function () {
         var result = results('/x/Check.lean:1:5: error: unknown identifier', 1, true);
         assert.strictEqual(result.status, 'error');
         assert.deepStrictEqual(statuses(result), ['unknown', 'unknown']);
+    });
+
+    it('sees the errors that Lean names, also next to a constraint that fails', function () {
+        var log = '/x/Check.lean:1:5: error(lean.invalidField): Invalid field `bar`\n' +
+            '/x/Check.lean:3:40: error: Tactic `decide` proved that the proposition\n  1 = 2\nis false';
+        var result = results(log, 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.deepStrictEqual(statuses(result).indexOf('proved'), -1);
+    });
+
+    it('reports nothing as proved when Lean stopped at its limit of errors', function () {
+        var log = '/x/Check.lean:3:40: error: Tactic `decide` proved that the proposition\n  1 = 2\nis false\n' +
+            '/x/Check.lean:3:41: error: maximum number of errors (100; from option `maxErrors`) reached, exiting';
+        var result = results(log, 1, true);
+        assert.strictEqual(result.status, 'error');
+        assert.strictEqual(statuses(result).indexOf('proved'), -1);
     });
 
     it('reports nothing as proved when Lean was stopped, or failed without a reason', function () {
