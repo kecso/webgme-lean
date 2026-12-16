@@ -106,6 +106,13 @@ describe('theorems for every model (docs/lean-encoding.md#for-every-model)', fun
         assert.deepStrictEqual(names('count(descendants(Claim)) >= 1'), []);
     });
 
+    it('compares a parent with a node, and says which names a concept has', function () {
+        assert.deepStrictEqual(names('forall g in descendants(Group): exists c in descendants(Claim): c.parent == g'), ['Rule_without_Claim']);
+        assert.throws(function () { build('forall o in descendants(Owner): o->clam != null'); }, /Owner has no pointer "clam"\. It has: claim\./);
+        assert.throws(function () { build('forall c in descendants(Claim): c.cod != ""'); }, /Claim has no attribute "cod"\. It has: .*code/);
+        assert.throws(function () { build('forall g in descendants(Group): isEmpty(g[children])'); }, /Group has no set "children"\. It has no sets\./);
+    });
+
     it('rests on Lean: a wrong statement is refused', function () {
         var log = lean(build('forall c in descendants(Claim): ' + OWNED), function (text) {
             return text.replace('o ≠ _removed ∧', 'o = _removed ∧');

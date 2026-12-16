@@ -606,6 +606,21 @@
         }), supportCalls(constraints).length ? ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
     }
 
+    // Says which names a concept has when a constraint asks for one it has not.
+    function assertMember(expr, kind, name, env, types) {
+        var bound = expr.k === 'name' ? boundVar(env, expr.name) : null;
+        var what = {attributes: 'attribute', pointers: 'pointer', sets: 'set'}[kind];
+        var names;
+        if (!bound || !types[bound.typeName] || (kind === 'attributes' && name === 'name')) {
+            return;
+        }
+        names = inherited(types, bound.typeName, kind).map(function (item) { return item.name; });
+        if (names.indexOf(name) === -1) {
+            throw new Error(bound.typeName + ' has no ' + what + ' "' + name + '". ' + (names.length
+                ? 'It has: ' + names.join(', ') + '.' : 'It has no ' + what + 's.'));
+        }
+    }
+
     function translateExpr(expr, env, types, scopeType) {
         var left;
         var right;
@@ -648,6 +663,7 @@
             if (expr.name === 'children') {
                 return '(' + fcoView(expr.expr, env, types, scopeType) + ')._containment';
             }
+            assertMember(expr.expr, 'attributes', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
                     leanIdent(expr.name) + ')';
@@ -655,6 +671,7 @@
             return '(' + translateExpr(expr.expr, env, types, scopeType) + ').' + leanIdent(expr.name);
         }
         if (expr.k === 'ptr') {
+            assertMember(expr.expr, 'pointers', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').bind fun _t => _t.' +
                     leanIdent(expr.name) + ')';
@@ -665,6 +682,7 @@
             if (!expr.index || expr.index.k !== 'str') {
                 throw new Error('A set access needs a set name.');
             }
+            assertMember(expr.expr, 'sets', expr.index.v, env, types);
             if (optionValued(expr.expr)) {
                 return '(((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
                     leanIdent(expr.index.v) + ').getD [])';
@@ -709,7 +727,7 @@
                 return nullCompare(expr, env, types, scopeType);
             }
             if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
-                owner = byIds(expr, env, types);
+                owner = byIds(expr, env, types, scopeType);
                 if (owner) {
                     return expr.op === 'in' ? owner.right + '.contains ' + owner.left :
                         '(' + owner.left + ' ' + expr.op + ' ' + owner.right + ')';
@@ -758,7 +776,12 @@
      * a set or pointer that may hold several concepts, or that holds ids. Null for any other
      * comparison.
      */
-    function byIds(expr, env, types) {
+    function byIds(expr, env, types, scopeType) {
+        // `x.parent` may be of any concept.
+        function parentId(side) {
+            return side.k === 'attr' && side.name === 'parent' ?
+                '(parentOf ' + fcoView(side.expr, env, types, scopeType) + ')' : null;
+        }
         function nodeId(side) {
             var bound = side.k === 'name' ? boundVar(env, side.name) : null;
             return bound ? {term: bound.lean + '._id', typeName: bound.typeName} : null;
@@ -793,6 +816,12 @@
             ids = left && expr.right.k === 'set' && expr.right.index && expr.right.index.k === 'str' &&
                 idsOf(expr.right, 'sets', expr.right.index.v, left);
             return ids ? {left: left.term, right: ids} : null;
+        }
+        if (right && parentId(expr.left)) {
+            return {left: parentId(expr.left), right: 'some ' + right.term};
+        }
+        if (left && parentId(expr.right)) {
+            return {left: parentId(expr.right), right: 'some ' + left.term};
         }
         if (right && expr.left.k === 'ptr') {
             ids = idsOf(expr.left, 'pointers', expr.left.name, right);
@@ -888,7 +917,7 @@
                 return '(' + left + ' ' + {and: '∧', or: '∨', implies: '→'}[expr.op] + ' ' + right + ')';
             }
             if (expr.op === 'in' || expr.op === '==' || expr.op === '!=') {
-                left = byIds(expr, env, types);
+                left = byIds(expr, env, types, scopeType);
                 if (left) {
                     return '(' + left.left + ' ' + {in: '∈', '==': '=', '!=': '≠'}[expr.op] + ' ' + left.right + ')';
                 }
