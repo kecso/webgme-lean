@@ -1110,11 +1110,97 @@ define([
         });
     };
 
+    var RESULT_CLASS = {
+        holds: 'lean-nl-ok', broken: 'lean-nl-error', invalid: 'lean-nl-error', 'no-verdict': 'lean-nl-warning'
+    };
+    var SHOWN = 10;
+
+    /**
+     * A Lean run, rule by rule: what it says about this model, and under it what the rule means for every model.
+     * Returns false when the run record has no results, so that the messages are shown instead.
+     */
+    LeanEditorWidget.prototype._renderResults = function (status, results) {
+        function add(parent, tag, className, text) {
+            var node = document.createElement(tag);
+            if (className) {
+                node.className = className;
+            }
+            node.textContent = text;
+            parent.appendChild(node);
+            return node;
+        }
+        function plain(text) {
+            return String(text || '').replace(/\s+/g, ' ').trim();
+        }
+        if (!results || !results.constraints) {
+            return false;
+        }
+        status.innerHTML = '';
+        if (results.error && !results.constraints.some(function (item) { return item.verdict === 'invalid'; })) {
+            add(status, 'p', 'lean-nl-warning', results.error);
+        }
+        results.constraints.forEach(function (item) {
+            var block = add(status, 'section', 'lean-result', '');
+            var heading = add(block, 'h4', '', item.name + ': ');
+            add(heading, 'span', RESULT_CLASS[item.verdict], item.label);
+            if (item.detail) {
+                add(block, 'p', '', plain(item.detail));
+            }
+            if (item.brokenBy.length) {
+                var list = add(block, 'ul', '', '');
+                item.brokenBy.slice(0, SHOWN).forEach(function (node) {
+                    var entry = add(list, 'li', '', (node.name || 'unnamed') + ' ');
+                    add(entry, 'code', '', node.id);
+                });
+                if (item.brokenBy.length > SHOWN) {
+                    add(list, 'li', '', 'and ' + (item.brokenBy.length - SHOWN) + ' more');
+                }
+            }
+            item.meanings.forEach(function (meaning) {
+                var line = add(block, 'p', 'lean-nl-note', '');
+                add(line, 'strong', '', 'In every model: ');
+                line.appendChild(document.createTextNode(meaning));
+            });
+            if (item.toolError) {
+                add(block, 'p', 'lean-nl-warning', item.toolError);
+            }
+        });
+        if (results.metamodel.checked) {
+            var broken = results.metamodel.broken;
+            var meta = add(status, 'section', 'lean-result', '');
+            var title = add(meta, 'h4', '', 'Rules of the metamodel: ');
+            add(title, 'span', broken.length ? 'lean-nl-error' : 'lean-nl-ok', broken.length ?
+                broken.length + ' of ' + results.metamodel.checked + ' broken' : 'all ' + results.metamodel.checked + ' hold');
+            if (broken.length) {
+                var rules = add(meta, 'ul', '', '');
+                broken.slice(0, SHOWN).forEach(function (text) { add(rules, 'li', '', text); });
+                if (broken.length > SHOWN) {
+                    add(rules, 'li', '', 'and ' + (broken.length - SHOWN) + ' more');
+                }
+            }
+        }
+        if (results.generator.length) {
+            add(status, 'p', 'lean-nl-error', 'Tool error: the generated program failed its own checks (' +
+                results.generator.join(', ') + '). Do not rely on this result.');
+        }
+        // It can miscount or misread, so it comes after what Lean found.
+        if (results.summary) {
+            add(status, 'h4', '', 'In the words of the language model');
+            add(status, 'p', '', results.summary);
+            add(status, 'p', 'lean-nl-note', 'This text can be wrong. The results above are from Lean.');
+        }
+        return true;
+    };
+
     LeanEditorWidget.prototype._renderValidation = function (status, result) {
         var messages = (result && result.messages || []).filter(function (message) {
             var severity = message.severity || 'info';
             return severity === 'error' || severity === 'warning';
         });
+        if (this._renderResults(status, result && result.results)) {
+            this._renderRunRecord(status, result.artifacts);
+            return;
+        }
         status.innerHTML = '';
         if (result && result.error && !messages.length) {
             var failure = document.createElement('p');
@@ -1203,7 +1289,7 @@ define([
                     var summary = document.createElement('summary');
                     var pre = document.createElement('pre');
                     var fileLink = document.createElement('a');
-                    details.open = name === 'lean.log';
+                    details.open = false;
                     summary.textContent = name;
                     pre.className = 'lean-run-pre';
                     pre.textContent = 'Loading…';

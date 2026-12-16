@@ -7,12 +7,14 @@
  */
 
 define([
+    'blob/BlobClient',
     'js/Constants',
     'js/Utils/GMEConcepts',
     'js/NodePropertyNames',
     'webgme-lean/constraintCheck',
     'webgme-lean/metaLean'
 ], function (
+    BlobClient,
     CONSTANTS,
     GMEConcepts,
     nodePropertyNames,
@@ -542,7 +544,27 @@ define([
                     });
                 });
             });
+        }).then(function (result) {
+            return self._readResults(result);
         });
+    };
+
+    // The results per rule are in the run record. Without them the messages are shown.
+    LeanEditorControl.prototype._readResults = function (result) {
+        var hash = (result.artifacts || [])[0];
+        if (!hash) {
+            return result;
+        }
+        return new BlobClient({logger: this._logger.fork('BlobClient')}).getObject(hash, undefined, 'results.json')
+            .then(function (content) {
+                result.results = content && typeof content.byteLength === 'number' ?
+                    JSON.parse(new TextDecoder('utf-8').decode(content)) :
+                    typeof content === 'string' ? JSON.parse(content) : content;
+                return result;
+            })
+            .catch(function () {
+                return result;
+            });
     };
 
     LeanEditorControl.prototype._openValidate = function () {

@@ -159,4 +159,20 @@ describe('evidence service', function () {
         assert.deepStrictEqual(webgme.runs, [hash(1), hash(2), hash(3)]);
         assert.strictEqual(store.row(hash(1)).status, 'passed');
     });
+
+    it('serves the page with the words the editor uses', async function () {
+        var service = createService({store: memoryStore(), webgme: fakeWebgme({}), checks: [CHECK]});
+        var server = await new Promise(function (resolve) {
+            var started = service.app.listen(0, '127.0.0.1', function () { resolve(started); });
+        });
+        var base = 'http://127.0.0.1:' + server.address().port;
+        try {
+            assert.ok((await (await fetch(base + '/')).text()).includes('<script src="verdicts.js">'));
+            var script = await fetch(base + '/verdicts.js');
+            assert.strictEqual(script.status, 200);
+            assert.ok(/leanVerdicts/.test(await script.text()));
+        } finally {
+            server.close();
+        }
+    });
 });

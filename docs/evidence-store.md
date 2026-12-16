@@ -35,7 +35,8 @@ of a `forall` for which the condition is false, or the elements of a `unique` th
 computes the list with `#eval` from the same collection and condition as the theorem. It is there to
 help the reader and proves nothing; constraints of other shapes, such as `exists`, have an empty list.
 
-A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
+The page shows each rule with the labels from [lean-encoding.md](lean-encoding.md#what-a-result-says), and under it
+what the rule means for every model. A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
 stopped, or whose record is about another commit or input, is shown as an error and is not stored.
 
 ## Using it

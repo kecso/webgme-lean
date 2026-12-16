@@ -16,6 +16,7 @@ define([
     'webgme-lean/leanFix',
     'webgme-lean/leanCheck',
     'webgme-lean/leanRun',
+    'webgme-lean/verdicts',
     'fs',
     'path'
 ], function (
@@ -26,6 +27,7 @@ define([
     leanFix,
     leanCheck,
     leanRun,
+    verdicts,
     fs,
     path
 ) {
@@ -496,6 +498,7 @@ define([
             var language;
             var dsl;
             var program;
+            var buildOptions;
             var rootPath;
             var rootRecord;
 
@@ -557,7 +560,7 @@ define([
                     rootType: modelType,
                     nodes: leanCheck.metamodelNodes(language)
                 });
-                program = leanCheck.buildProgram({
+                buildOptions = {
                     domainSource: leanFix.generateLeanTypes(dsl),
                     scopeType: modelType,
                     rootId: rootPath,
@@ -565,7 +568,8 @@ define([
                     text: text,
                     constraintsOnly: !!config.constraintsOnly,
                     types: indexTypes(dsl.typeDefinitions)
-                });
+                };
+                program = leanCheck.buildProgram(buildOptions);
             } catch (buildErr) {
                 callback(buildErr, self.result);
                 return;
@@ -596,8 +600,30 @@ define([
                 return files;
             }
 
-            function publish(logText, report, evidence) {
+            // What the editor shows for each rule (verdicts.js), also when there is no evidence to keep.
+            function resultsOf(evidence, invalid, error, summary) {
+                var results = {
+                    nodeName: rootRecord.name, scope: modelType, summary: summary || '', error: error || '',
+                    constraints: evidence && !Object.keys(invalid).length ? verdicts.ofEvidence(evidence) :
+                        verdicts.ofInvalid(leanCheck.constraintSections(text), invalid),
+                    metamodel: {checked: 0, broken: []}, generator: []
+                };
+                (evidence && evidence.theorems || []).forEach(function (theorem) {
+                    if (theorem.kind === 'meta') {
+                        results.metamodel.checked += 1;
+                        if (theorem.status === 'failed') {
+                            results.metamodel.broken.push(theorem.statement);
+                        }
+                    } else if (theorem.kind === 'generator' && theorem.status === 'failed') {
+                        results.generator.push(theorem.name);
+                    }
+                });
+                return results;
+            }
+
+            function publish(logText, report, evidence, results) {
                 var files = runFiles();
+                files['results.json'] = JSON.stringify(results, null, 2);
                 if (evidence) {
                     files['evidence.json'] = JSON.stringify(evidence, null, 2);
                 }
@@ -628,10 +654,21 @@ define([
                 return;
             }
 
-            if (!program.ok) {
-                publish(leanLog({note: program.error}), function () {
-                    self.createMessage(self.activeNode, program.error, 'error');
+            function reportInvalid(invalid, error) {
+                var names = Object.keys(invalid);
+                names.forEach(function (name) {
+                    self.createMessage(self.activeNode, name + ' is not a valid rule: ' + invalid[name], 'error');
                 });
+                if (!names.length) {
+                    self.createMessage(self.activeNode, error, 'error');
+                }
+            }
+
+            if (!program.ok) {
+                var invalid = leanCheck.invalidRules(buildOptions, program);
+                publish(leanLog({note: program.error}), function () {
+                    reportInvalid(invalid, program.error);
+                }, null, resultsOf(null, invalid, Object.keys(invalid).length ? '' : program.error));
                 return;
             }
 
@@ -684,7 +721,14 @@ define([
             }).then(function (lean) {
                 var output = (lean.stderr || '') + '\n' + (lean.stdout || '');
                 var evidence = evidenceOf(lean, output);
+                var invalid = lean.modelChecked ? {} : leanCheck.invalidRules(buildOptions, program, output);
+                var names = Object.keys(invalid);
                 var diagnosis;
+                if (names.length) {
+                    evidence.error = names.map(function (name) {
+                        return name + ' is not a valid rule: ' + invalid[name];
+                    }).join('\n');
+                }
                 // Diagnose against the model module: theorem lines and Lean errors live there.
                 diagnosis = leanCheck.diagnoseRun({
                     source: program.modelModule,
@@ -701,6 +745,10 @@ define([
                             leanLines(output)[0] || 'Lean is not available. Install elan, then run lake update in the lean directory.',
                             'error'
                         );
+                        return;
+                    }
+                    if (names.length) {
+                        reportInvalid(invalid);
                         return;
                     }
                     if (summary) {
@@ -723,7 +771,7 @@ define([
                         (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                             ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
                 }
-                var summaryPromise = lean.code === 0 || lean.code === 127
+                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length
                     ? Promise.resolve('')
                     : summarizeResult(llmSettings(self.gmeConfig), diagnosis, text, described, rootPath);
                 return summaryPromise.then(function (summary) {
@@ -736,7 +784,8 @@ define([
                         stderr: lean.stderr
                     }), function () {
                         reportMessages(summary);
-                    }, evidence);
+                    }, evidence, resultsOf(evidence, invalid,
+                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary));
                 });
             }).catch(function (runErr) {
                 callback(runErr, self.result);

@@ -1,7 +1,8 @@
+/*globals leanVerdicts*/
 'use strict';
 
 const WORDS = {
-    passed: '✓ Proved', failed: '✗ Failed', error: '! Not checked', queued: '… Waiting',
+    passed: '✓ Holds', failed: '✗ Broken', error: '! No verdict', queued: '… Waiting',
     checking: '… Checking', none: '– No evidence'
 };
 const params = new URLSearchParams(location.search);
@@ -60,14 +61,20 @@ function drawHistory() {
     )));
 }
 
-function theoremRow(theorem) {
-    return el('div', {}, el('div', {class: theorem.status},
-        ({proved: '✓ ', failed: '✗ '}[theorem.status] || '? ') + theorem.name.replace(/_holds$/, '')),
-        theorem.statement ? el('code', {}, theorem.statement) : null,
-        (theorem.brokenBy || []).length ? el('details', theorem.brokenBy.length <= 5 ? {open: ''} : {},
-            el('summary', {}, 'Broken by ' + theorem.brokenBy.length + ' element(s)'),
-            el('ul', {}, ...theorem.brokenBy.map(node =>
-                el('li', {}, (node.name || 'unnamed') + ' ', el('code', {}, node.id))))) : null);
+const MARKS = {holds: ['✓ ', 'proved'], broken: ['✗ ', 'failed'], invalid: ['! ', 'failed'], 'no-verdict': ['? ', 'queued']};
+
+// One rule: what it says about this model, and under it what it means for every model.
+function constraintRow(item) {
+    const [mark, tone] = MARKS[item.verdict];
+    return el('div', {class: 'rule'}, el('div', {class: tone}, mark + item.name + ': ' + item.label),
+        item.rule ? el('code', {}, item.rule) : null,
+        item.detail ? el('div', {}, item.detail) : null,
+        item.brokenBy.length ? el('details', item.brokenBy.length <= 5 ? {open: ''} : {},
+            el('summary', {}, 'Where'),
+            el('ul', {}, ...item.brokenBy.map(node =>
+                el('li', {}, (node.name || 'unnamed') + ' ', el('code', {}, node.id))))) : null,
+        ...item.meanings.map(meaning => el('div', {}, el('b', {}, 'In every model: '), meaning)),
+        item.toolError ? el('div', {class: 'queued'}, item.toolError) : null);
 }
 
 function metaFailures(theorems) {
@@ -117,15 +124,12 @@ async function drawDetail() {
                 proof.seconds.toFixed(1) + ' s, ' + proof.inputs.toolchain),
             el('dt', {}, 'Also covers'), el('dd', {}, (proof.commits.length - 1) + ' other commit(s)')),
         el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Download the Lean files'),
-        el('h3', {}, 'Constraints: ' + proved(of('constraint')) + ' of ' + of('constraint').length + ' proved'),
-        ...of('constraint').map(theoremRow),
-        ...((proof.general || []).length ? [el('h3', {}, 'What these constraints mean, for every model'),
-            ...proof.general.map(item => el('div', {}, el('div', {class: item.status},
-                (item.status === 'proved' ? '✓ ' : '? ') + item.name), item.meaning))] : []),
+        el('h3', {}, 'Constraints: ' + proved(of('constraint')) + ' of ' + of('constraint').length + ' hold'),
+        ...leanVerdicts.ofEvidence(proof).map(constraintRow),
         el('h3', {}, proof.constraintsOnly ? 'Metamodel rules: not part of this check' :
-            'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' proved'),
+            'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' hold'),
         ...metaFailures(proof.theorems),
-        el('h3', {}, 'Generator self-checks: ' + proved(of('generator')) + ' of ' + of('generator').length + ' proved'));
+        el('h3', {}, 'Generator self-checks: ' + proved(of('generator')) + ' of ' + of('generator').length + ' passed'));
 }
 
 async function request(commitHash, checkId) {

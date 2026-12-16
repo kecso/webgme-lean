@@ -235,6 +235,25 @@ unchanged, so an earlier result is reused.
 What is left out is chosen by the generator, and Lean does not check that choice. It is part of what is
 trusted, like the node values themselves. Rules that read `.children` are refused in this mode.
 
+## What a result says
+
+"Failed" alone does not say what is at fault, so each rule gets one of four labels (`src/common/verdicts.js`),
+the same in the Constraint Manager and on the evidence page:
+
+| Label | What happened | What to look at |
+| --- | --- | --- |
+| Holds | Lean proved the check theorem, `X checkedModel` | |
+| Broken at *n* elements | Lean worked the rule out as false for this model | the model |
+| Not a valid rule | the rule cannot be put into Lean, or Lean refuses it; the other rules are then not checked | the rule |
+| No verdict | Lean did not settle it, or did not finish | the size of the model, or the rule's form |
+
+Under each rule stands what it means for every model ([above](#for-every-model)). If Lean does not accept such a
+generated theorem, that is a **tool error**, and the result for this model stands.
+
+A *constraint* is the rule that a person writes. The *check theorem* (this model satisfies it) and the *general
+theorem* (what it amounts to in any model) are both generated from it, so they have no place of their own to keep
+up to date. The run record holds the same per rule in `results.json`.
+
 ## When Lean cannot settle a constraint
 
 `decide` either proves a constraint, or reports that it "proved that the proposition is false", or

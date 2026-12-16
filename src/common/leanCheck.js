@@ -2513,6 +2513,63 @@
     }
 
     /**
+     * Which rules of a set are not valid, and why, when the set could not be checked: tried one by one
+     * when the program could not be built, or read from Lean's errors when it did not compile.
+     *
+     * @param {object} options - as for buildProgram
+     * @param {object} [program] - the program that was built
+     * @param {string} [log] - Lean's output from building Generated/Constraints.lean
+     * @returns {object} rule name to message; empty when no single rule is at fault
+     */
+    function invalidRules(options, program, log) {
+        var errors = {};
+        var header = (/^\s*constraintset\b.*$/m.exec(options.text || '') || [''])[0];
+        var decls;
+        if (!program || !program.ok) {
+            constraintSections(options.text).forEach(function (rule) {
+                var alone = buildProgram(Object.assign({}, options, {
+                    text: header + '\nconstraint ' + rule.name + ' [error]\n' + rule.lines.join('\n'),
+                    nodes: (options.nodes || []).filter(function (node) {
+                        return node.id === options.rootId;
+                    }).map(function (node) { return Object.assign({}, node, {children: []}); }),
+                    constraintsOnly: true
+                }));
+                if (!alone.ok) {
+                    errors[rule.name] = alone.error;
+                }
+            });
+            return errors;
+        }
+        decls = declarations(program.constraintsModule);
+        // Lake writes "error: <file>:<line>:<column>: <message>", Lean "<file>:<line>:<column>: error: <message>".
+        leanErrors(String(log || '').replace(/^error: (.*Constraints\.lean:\d+:\d+:) /gm, '$1 error: '))
+            .forEach(function (error) {
+                var nearest = null;
+                decls.forEach(function (decl) {
+                    if (decl.line <= error.line) {
+                        nearest = decl;
+                    }
+                });
+                if (nearest && !errors[nearest.name] && constraintSections(options.text).some(function (rule) {
+                    return rule.name === nearest.name;
+                })) {
+                    errors[nearest.name] = refusal(error);
+                }
+            });
+        return errors;
+    }
+
+    // Lean's error about a rule, with the usual cause said in the terms of the rule.
+    function refusal(error) {
+        var text = error.lines.slice(0, 6).join(' ').slice(0, 400);
+        if (/type mismatch|failed to synthesize/.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
+            return 'Lean refuses this rule: it compares or uses a value of the wrong kind (text, number, true/false). ' +
+                'Text values are written in quotes. Lean says: ' + text;
+        }
+        return 'Lean refuses this rule: ' + text;
+    }
+
+    /**
      * Why Lean refuses a rule, from compiling it without a model. An error inside a theorem for every model
      * is the generator's, not the rule's, and is left out.
      */
@@ -2527,19 +2584,13 @@
                 }
             });
             return !nearest || theorems.indexOf(nearest.name) === -1;
-        }).slice(0, 1).map(function (error) {
-            // A value of one kind where another is needed: say it in the terms of the rule.
-            var text = error.lines.join(' ');
-            if (/type mismatch|failed to synthesize/.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
-                return 'Lean refuses this rule: it compares or uses a value of the wrong kind (text, number, true/false). ' +
-                    'Text values are written in quotes. Lean says: ' + error.lines.slice(0, 6).join(' ').slice(0, 400);
-            }
-            return 'Lean refuses this rule: ' + error.lines.slice(0, 6).join(' ').slice(0, 400);
-        });
+        }).slice(0, 1).map(refusal);
     }
 
     return {
         ruleErrors: ruleErrors,
+        invalidRules: invalidRules,
+        constraintSections: constraintSections,
         generalResults: generalResults,
         theoremResults: theoremResults,
         buildProgram: buildProgram,

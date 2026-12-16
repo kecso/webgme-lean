@@ -180,6 +180,8 @@ function createService(options) {
         res.sendStatus(202);
     }));
 
+    // The page names results with the same words as the editor.
+    app.get('/verdicts.js', (req, res) => res.sendFile(path.join(__dirname, '../common/verdicts.js')));
     app.use(express.static(path.join(__dirname, 'public')));
 
     app.use((err, req, res, next) => {  // eslint-disable-line no-unused-vars
