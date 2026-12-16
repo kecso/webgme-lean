@@ -958,7 +958,13 @@ define([
                     if (note.textContent) {
                         status.appendChild(note);
                     }
+                    var opinion = document.createElement('div');
+                    status.appendChild(opinion);
                     status.appendChild(insert);
+                    self._showCrossCheck(opinion, {
+                        description: description, constraint: result.body.constraint,
+                        existing: self.getContent(), types: vocab.types
+                    });
                 }).catch(function (err) {
                     status.innerHTML = '';
                     var error = document.createElement('div');
@@ -967,6 +973,47 @@ define([
                     status.appendChild(error);
                 });
             });
+        });
+    };
+
+    // Whether the rule says what was asked for, as other language models see it. Lean cannot tell.
+    LeanEditorWidget.prototype._showCrossCheck = function (place, request) {
+        function line(className, text) {
+            var item = document.createElement('p');
+            item.className = className;
+            item.textContent = text;
+            place.appendChild(item);
+        }
+        line('lean-nl-note', 'Asking whether this says what you described…');
+        this._postJson('/leanllm/crosscheck', request).then(function (result) {
+            var checks = result.body && result.body.checks || [];
+            var silent = checks.filter(function (item) { return item.doubt === null; });
+            var content = checks.filter(function (item) { return item.doubt === false; });
+            place.innerHTML = '';
+            if (!result.ok) {
+                line('lean-nl-note', 'The rule was not compared with your description.');
+                return;
+            }
+            checks.forEach(function (item) {
+                if (item.doubt) {
+                    line('lean-nl-warning', 'This may not be what you asked for. ' + item.model + ' says: ' +
+                        (item.reason || 'the rule and the description differ.'));
+                }
+            });
+            if (content.length) {
+                line('lean-nl-note', content.map(function (item) { return item.model; }).join(' and ') +
+                    ' found no difference from your description. That is an opinion: read the rule.');
+            }
+            if (silent.length) {
+                line('lean-nl-note', 'No answer from ' + silent.map(function (item) { return item.model; }).join(' and ') + '.');
+            }
+            if (!(result.body.notes || []).length) {
+                line('lean-nl-note', 'What the metamodel does not say helps this check, such as which end of a connection ' +
+                    'is which. Add it to the constraints as a comment: // Note: …');
+            }
+        }).catch(function () {
+            place.innerHTML = '';
+            line('lean-nl-note', 'The rule was not compared with your description.');
         });
     };
 

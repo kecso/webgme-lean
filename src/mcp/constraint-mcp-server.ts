@@ -29,6 +29,10 @@ export interface CompileReport {
 
 export type CompileDraft = (constraint: string) => Promise<CompileReport>;
 
+/** What each asked model thinks of a constraint as an answer to a description (src/nl/cross-check.ts). */
+export type CrossCheckDraft = (description: string, constraint: string) =>
+  Promise<{ model: string; doubt: boolean | null; reason: string }[]>;
+
 const NOT_COMPILED: CompileReport = {
   status: 'unavailable', errors: [], note: 'This server does not run Lean: only the grammar was checked.', meanings: []
 };
@@ -45,6 +49,8 @@ export interface MCPServerConfig {
   version?: string;
   /** Compiles a constraint with Lean. Without it the tools say that nothing was compiled. */
   compile?: CompileDraft;
+  /** Asks other models whether a constraint says what was asked for. */
+  crossCheck?: CrossCheckDraft;
   /** Constraints the project already has, as context for a new one. */
   existingConstraints?: string;
   /** The concept that the constraints are about. */
@@ -89,6 +95,7 @@ export class ConstraintMCPServer {
   private serverName: string;
   private version: string;
   private compile: CompileDraft | null;
+  private crossCheck: CrossCheckDraft | null;
   private existingConstraints: string;
   private rootType: string | undefined;
 
@@ -97,6 +104,7 @@ export class ConstraintMCPServer {
     this.version = config.version || '1.0.0';
     this.llmProvider = config.llmProvider || null;
     this.compile = config.compile || null;
+    this.crossCheck = config.crossCheck || null;
     this.existingConstraints = config.existingConstraints || '';
     this.rootType = config.rootType;
 
@@ -161,8 +169,24 @@ export class ConstraintMCPServer {
     return this.last.report;
   }
 
+  // Other models' doubts that the rule says what was asked for. Warnings, so a failure here changes nothing else.
+  private async doubts(description: unknown, constraint: string): Promise<Record<string, unknown>> {
+    if (!this.crossCheck || typeof description !== 'string' || !description.trim()) {
+      return {};
+    }
+    const answers = await this.crossCheck(description, constraint);
+    const doubts = answers.filter(item => item.doubt).map(item => `${item.model}: ${item.reason || 'no reason given'}`);
+    return {
+      crossCheck: doubts.length ? 'DOUBTED' : answers.some(item => item.doubt === false) ? 'no doubts' : 'no answer',
+      doubts: doubts.length ? doubts : undefined,
+      crossCheckNote: doubts.length
+        ? 'The rule may say something else than was asked. Show these doubts to the user and let them decide.'
+        : undefined
+    };
+  }
+
   // What the client is told about a draft: whether Lean compiled it is always part of the answer.
-  private async withReport(result: TranslationResult, note?: string): Promise<MCPToolResult> {
+  private async withReport(result: TranslationResult, description: string, note?: string): Promise<MCPToolResult> {
     const report = result.success && result.constraint ? await this.compileDraft(result.constraint) : null;
     const success = result.success && !(report && report.errors.length);
     return {
@@ -175,6 +199,7 @@ export class ConstraintMCPServer {
           severity: result.severity,
           compiledByLean: !!report && report.status === 'compiled',
           meaningForEveryModel: report && report.meanings.length ? report.meanings : undefined,
+          ...(success && result.constraint ? await this.doubts(description, result.constraint) : {}),
           explanation: result.explanation,
           errors: report && report.errors.length ? report.errors : result.validationErrors,
           note: [note, report && report.note].filter(Boolean).join(' ') || undefined
@@ -250,6 +275,10 @@ export class ConstraintMCPServer {
             constraint: {
               type: 'string',
               description: 'The constraint code to validate'
+            },
+            description: {
+              type: 'string',
+              description: 'What the user asked for, in their own words. With it, other models check that the constraint says that. Always give it when you know it.'
             }
           },
           required: ['constraint']
@@ -343,17 +372,17 @@ export class ConstraintMCPServer {
 
     if (!this.llmProvider) {
       const template = this.translator.generateTemplate(description);
-      return this.withReport(template, template.success ? 'Generated using pattern matching.' :
+      return this.withReport(template, description, template.success ? 'Generated using pattern matching.' :
         'No pattern matched. Consider using LLM-based translation.');
     }
     const result = await this.translator.translate(description);
     if (result.success) {
-      return this.withReport(result);
+      return this.withReport(result, description);
     }
     const template = this.translator.generateTemplate(description);
     return template.success
-      ? this.withReport(template, 'Generated using pattern matching (LLM translation failed).')
-      : this.withReport(result);
+      ? this.withReport(template, description, 'Generated using pattern matching (LLM translation failed).')
+      : this.withReport(result, description);
   }
 
   private async handleExplainConstraint(args: Record<string, unknown>): Promise<MCPToolResult> {
@@ -422,6 +451,7 @@ export class ConstraintMCPServer {
           errors: result.errors.concat(report?.errors || []),
           warnings: result.warnings,
           meaningForEveryModel: report?.meanings.length ? report.meanings : undefined,
+          ...(valid ? await this.doubts(args.description, constraint) : {}),
           note: report?.note || undefined
         }, null, 2)
       }],
@@ -508,7 +538,8 @@ export class ConstraintMCPServer {
       };
     }
 
-    return this.withReport(this.translator.generateTemplate(args.description as string));
+    const description = args.description as string;
+    return this.withReport(this.translator.generateTemplate(description), description);
   }
 }
 

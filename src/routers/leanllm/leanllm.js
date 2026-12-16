@@ -7,9 +7,11 @@
  * Translate compiles every draft with Lean. It sends a description to an OpenAI-compatible /v1/chat/completions endpoint
  * (vLLM, llama.cpp, or Ollama). Settings live on the component:
  *
- *   config.rest.components.leanllm.options.llm = { backend, baseUrl, model, apiKey }
+ *   config.rest.components.leanllm.options.llm = { backend, baseUrl, model, apiKey, checkers, request }
  *
- * LLM_BACKEND, LLM_BASE_URL, LLM_MODEL, and LLM_API_KEY override those fields when set.
+ * checkers names the models that are asked whether a draft says what was requested (default: the model
+ * itself). request holds extra fields for every chat request, such as { reasoning_effort: 'none' }.
+ * LLM_BACKEND, LLM_BASE_URL, LLM_MODEL, LLM_API_KEY, and LLM_CHECKERS (comma-separated) override those fields when set.
  * That is the same set gmebot's cback router reads, so one environment can drive both later.
  */
 
@@ -41,10 +43,13 @@ function resolveLlm(gmeConfig) {
     const baseUrl = trim(process.env.LLM_BASE_URL) || trim(llm.baseUrl) || DEFAULT_BASE_URL;
     const model = trim(process.env.LLM_MODEL) || trim(llm.model);
     const apiKey = trim(process.env.LLM_API_KEY) || trim(llm.apiKey);
+    // Models asked whether a draft says what was requested. Other models than the author notice more.
+    const named = trim(process.env.LLM_CHECKERS).split(',').map(trim).filter(Boolean);
+    const checkers = named.length ? named : Array.isArray(llm.checkers) && llm.checkers.length ? llm.checkers : [model];
     const configured = backend === 'openai' && baseUrl !== '' && model !== '';
     const timeoutMs = Number(llm.timeoutMs) > 0 ? Number(llm.timeoutMs) : DEFAULT_TIMEOUT_MS;
 
-    return { backend, baseUrl, model, apiKey, configured, timeoutMs };
+    return { backend, baseUrl, model, apiKey, checkers, request: llm.request || {}, configured, timeoutMs };
 }
 
 function publicLlm(settings) {
@@ -169,14 +174,14 @@ async function chatComplete(settings, prompt, systemPrompt) {
         const response = await fetch(url, {
             method: 'POST',
             headers: headers,
-            body: JSON.stringify({
+            body: JSON.stringify(Object.assign({}, settings.request, {
                 model: settings.model,
                 temperature: 0,
                 messages: [
                     { role: 'system', content: systemPrompt || 'You translate constraints.' },
                     { role: 'user', content: prompt }
                 ]
-            }),
+            })),
             signal: controller.signal
         });
         const text = await response.text();
@@ -205,6 +210,27 @@ function scopeOf(existing, types, rootType) {
     const named = /^\s*constraintset\s+\S+\s+for\s+(?:«([^»\n]*)»|(\S+))/m.exec(existing || '');
     const name = named && (named[1] || named[2]);
     return types.some(function (type) { return type && type.name === name; }) ? name : rootType;
+}
+
+/**
+ * Asks every checker whether the rule says what was asked for. One at a time: a local server may have room
+ * for one model only. A checker that fails has no opinion; the others still count.
+ */
+async function crossCheck(settings, request) {
+    const answers = [];
+    for (const model of settings.checkers) {
+        try {
+            const answer = await nl.crossCheckText(Object.assign({}, request, {
+                complete: function (prompt) {
+                    return chatComplete(Object.assign({}, settings, { model: model }), prompt, 'You check formal rules.');
+                }
+            }));
+            answers.push(Object.assign({ model: model }, answer));
+        } catch (err) {
+            answers.push({ model: model, doubt: null, reason: err.message || String(err) });
+        }
+    }
+    return answers;
 }
 
 /** Compiles drafts about one concept. The same text is compiled once. */
@@ -349,6 +375,28 @@ function initialize(middlewareOpts) {
         }
     });
 
+    // Asked after a draft is shown, so that nobody waits for the second opinion to see the first.
+    router.post('/crosscheck', async function (req, res) {
+        const current = resolveLlm(middlewareOpts.gmeConfig);
+        const body = req.body || {};
+        if (typeof body.description !== 'string' || typeof body.constraint !== 'string') {
+            res.status(400).json({ error: 'Missing description or constraint' });
+            return;
+        }
+        if (!current.configured) {
+            res.status(503).json({ error: 'No model is configured.' });
+            return;
+        }
+        const notes = nl.domainNotes(body.existing);
+        res.json({
+            notes: notes,
+            checks: await crossCheck(current, {
+                description: body.description, constraint: body.constraint, notes: notes,
+                types: Array.isArray(body.types) ? body.types : []
+            })
+        });
+    });
+
     /**
      * The bot's tools for one project, as MCP over HTTP. The metamodel, the scope and the constraints come
      * from the project itself, so the bot cannot be wrong about them. The tools read; they save nothing.
@@ -363,6 +411,12 @@ function initialize(middlewareOpts) {
                 rootType: project.scope,
                 existingConstraints: project.text,
                 compile: project.compile,
+                crossCheck: current.configured ? function (description, constraint) {
+                    return crossCheck(current, {
+                        description: description, constraint: constraint, types: project.types,
+                        notes: nl.domainNotes(project.text)
+                    });
+                } : undefined,
                 llmProvider: current.configured ? {
                     complete: function (prompt, systemPrompt) { return chatComplete(current, prompt, systemPrompt); }
                 } : undefined

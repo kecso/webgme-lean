@@ -7,7 +7,7 @@
  * - Express middleware (for WebGME router integration)
  */
 
-import { CompileDraft, ConstraintMCPServer } from './constraint-mcp-server';
+import { CompileDraft, ConstraintMCPServer, CrossCheckDraft } from './constraint-mcp-server';
 import { DomainDSL } from '../generator/dsl-generator';
 import { Metamodel } from '../common/types';
 import { LLMProvider } from '../nl/nl-translator';
@@ -20,6 +20,8 @@ export interface MCPHandlerConfig {
   version?: string;
   /** Compiles a constraint with Lean; without it the tools say that nothing was compiled. */
   compile?: CompileDraft;
+  /** Asks other models whether a constraint says what was asked for. */
+  crossCheck?: CrossCheckDraft;
   /** Constraints the project already has, as context for a new one. */
   existingConstraints?: string;
   /** The concept that the constraints are about. */

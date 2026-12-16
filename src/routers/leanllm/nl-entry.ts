@@ -5,10 +5,13 @@
 
 import { ConstraintExplainer } from '../../nl/constraint-explainer';
 import { DraftCheck, NLConstraintTranslator, LLMProvider } from '../../nl/nl-translator';
+import { crossCheck } from '../../nl/cross-check';
 import { DomainDSL, TypeDefinition } from '../../generator/dsl-generator';
 
 // The bot's tools, for the router to mount on a project.
 export { createMCPHandler } from '../../mcp/mcp-handler';
+
+export { domainNotes } from '../../nl/cross-check';
 
 export interface VocabType {
   name: string;
@@ -114,4 +117,18 @@ export function translateText(input: {
     check: input.check
   });
   return translator.translate(input.description);
+}
+
+/** Asks one model whether the rule says what was asked for. */
+export function crossCheckText(input: {
+  description: string;
+  constraint: string;
+  types?: VocabType[];
+  notes?: string[];
+  complete: (prompt: string) => Promise<string>;
+}) {
+  return crossCheck({
+    description: input.description, constraint: input.constraint, notes: input.notes,
+    domain: vocabularyToDSL(undefined, input.types), complete: input.complete
+  });
 }

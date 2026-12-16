@@ -1577,6 +1577,8 @@ var require_constraintCheck = __commonJS({
 var nl_entry_exports = {};
 __export(nl_entry_exports, {
   createMCPHandler: () => createMCPHandler,
+  crossCheckText: () => crossCheckText,
+  domainNotes: () => domainNotes,
   explainText: () => explainText,
   translateText: () => translateText,
   vocabularyToDSL: () => vocabularyToDSL
@@ -12263,6 +12265,57 @@ Respond with the constraint code block followed by a brief explanation.`;
   }
 };
 
+// src/nl/cross-check.ts
+function domainNotes(constraintSet) {
+  return [...String(constraintSet || "").matchAll(/^[ \t]*\/\/[ \t]*note:[ \t]*(.+?)[ \t]*$/gim)].map((match) => match[1]);
+}
+function bareRule(constraint) {
+  return String(constraint || "").split("\n").filter((line) => !/^\s*(\/\/|constraintset\b)/.test(line)).map((line) => line.replace(/(^|\s)\/\/.*$/, "").replace(/constraint\s+\w+/, "constraint Rule")).join("\n").trim();
+}
+function typesOf(domain, rule) {
+  const byName = new Map(domain.typeDefinitions.map((type) => [type.name, type]));
+  const found = /* @__PURE__ */ new Set();
+  const add = (name) => {
+    const type = name ? byName.get(name) : void 0;
+    if (type && !found.has(type)) {
+      found.add(type);
+      add(type.baseType);
+      (type.mixins || []).forEach(add);
+    }
+  };
+  const words = rule.match(/[A-Za-z_]\w*/g) || [];
+  domain.keywords.filter((name) => rule.includes("\xAB" + name + "\xBB") || words.includes(name)).forEach(add);
+  return [...found];
+}
+function describeType(type) {
+  const list = (items) => items.join(", ") || "none";
+  return type.name + (type.baseType ? ` (a kind of ${type.baseType})` : "") + ": attributes " + list(type.attributes.map((item) => item.name)) + "; pointers " + list(type.pointers.map((item) => item.name + " to " + item.targetTypes.join("/"))) + "; sets " + list(type.sets.map((item) => item.name));
+}
+var SYNTAX = `In this language descendants(T) is every T in the model, descendants(T, x) every T inside x, x.a an attribute, x->p a pointer, x[s] a set, "one" means exactly one, unique(list, a) means no two share a. supported(x, Rel, End) means: x has at least one Rel starting at it, all chains of Rel from it end in an End, and none is circular. A connection points from src to dst.`;
+function crossCheckPrompt(description, constraint, domain, notes) {
+  const rule = bareRule(constraint);
+  return [
+    "Types:\n" + typesOf(domain, rule).map(describeType).join("\n"),
+    SYNTAX + (notes.length ? "\n\nAbout this domain:\n" + notes.map((note) => "- " + note).join("\n") : ""),
+    "Rule:\n" + rule,
+    `Request: "${description}"`,
+    'Does the rule accept and refuse exactly the models the request asks for? Think about which element each side is about, the direction of each connection, and the cases at the edge. Be brief. End with two lines: "REASON: " and one plain sentence about the difference or its absence, then "ANSWER: SAME" or "ANSWER: DIFFERENT".'
+  ].join("\n\n");
+}
+function readCrossCheck(answer) {
+  const verdict = [...String(answer || "").matchAll(/ANSWER:\W*(SAME|DIFFERENT)/gi)].pop();
+  const reason = [...String(answer || "").matchAll(/REASON:\W*(.+)/gi)].pop();
+  return {
+    doubt: verdict ? verdict[1].toUpperCase() === "DIFFERENT" : null,
+    reason: reason ? reason[1].replace(/[*_\s]+$/, "").slice(0, 400) : ""
+  };
+}
+async function crossCheck(input) {
+  return readCrossCheck(await input.complete(
+    crossCheckPrompt(input.description, input.constraint, input.domain, input.notes || [])
+  ));
+}
+
 // src/mcp/constraint-mcp-server.ts
 init_domain_context();
 
@@ -12396,6 +12449,7 @@ var ConstraintMCPServer = class {
   serverName;
   version;
   compile;
+  crossCheck;
   existingConstraints;
   rootType;
   constructor(config = {}) {
@@ -12403,6 +12457,7 @@ var ConstraintMCPServer = class {
     this.version = config.version || "1.0.0";
     this.llmProvider = config.llmProvider || null;
     this.compile = config.compile || null;
+    this.crossCheck = config.crossCheck || null;
     this.existingConstraints = config.existingConstraints || "";
     this.rootType = config.rootType;
     if (config.domainDSL) {
@@ -12458,8 +12513,21 @@ var ConstraintMCPServer = class {
     }
     return this.last.report;
   }
+  // Other models' doubts that the rule says what was asked for. Warnings, so a failure here changes nothing else.
+  async doubts(description, constraint) {
+    if (!this.crossCheck || typeof description !== "string" || !description.trim()) {
+      return {};
+    }
+    const answers = await this.crossCheck(description, constraint);
+    const doubts = answers.filter((item) => item.doubt).map((item) => `${item.model}: ${item.reason || "no reason given"}`);
+    return {
+      crossCheck: doubts.length ? "DOUBTED" : answers.some((item) => item.doubt === false) ? "no doubts" : "no answer",
+      doubts: doubts.length ? doubts : void 0,
+      crossCheckNote: doubts.length ? "The rule may say something else than was asked. Show these doubts to the user and let them decide." : void 0
+    };
+  }
   // What the client is told about a draft: whether Lean compiled it is always part of the answer.
-  async withReport(result, note) {
+  async withReport(result, description, note) {
     const report = result.success && result.constraint ? await this.compileDraft(result.constraint) : null;
     const success = result.success && !(report && report.errors.length);
     return {
@@ -12472,6 +12540,7 @@ var ConstraintMCPServer = class {
           severity: result.severity,
           compiledByLean: !!report && report.status === "compiled",
           meaningForEveryModel: report && report.meanings.length ? report.meanings : void 0,
+          ...success && result.constraint ? await this.doubts(description, result.constraint) : {},
           explanation: result.explanation,
           errors: report && report.errors.length ? report.errors : result.validationErrors,
           note: [note, report && report.note].filter(Boolean).join(" ") || void 0
@@ -12545,6 +12614,10 @@ var ConstraintMCPServer = class {
             constraint: {
               type: "string",
               description: "The constraint code to validate"
+            },
+            description: {
+              type: "string",
+              description: "What the user asked for, in their own words. With it, other models check that the constraint says that. Always give it when you know it."
             }
           },
           required: ["constraint"]
@@ -12633,14 +12706,14 @@ var ConstraintMCPServer = class {
     }
     if (!this.llmProvider) {
       const template2 = this.translator.generateTemplate(description);
-      return this.withReport(template2, template2.success ? "Generated using pattern matching." : "No pattern matched. Consider using LLM-based translation.");
+      return this.withReport(template2, description, template2.success ? "Generated using pattern matching." : "No pattern matched. Consider using LLM-based translation.");
     }
     const result = await this.translator.translate(description);
     if (result.success) {
-      return this.withReport(result);
+      return this.withReport(result, description);
     }
     const template = this.translator.generateTemplate(description);
-    return template.success ? this.withReport(template, "Generated using pattern matching (LLM translation failed).") : this.withReport(result);
+    return template.success ? this.withReport(template, description, "Generated using pattern matching (LLM translation failed).") : this.withReport(result, description);
   }
   async handleExplainConstraint(args) {
     if (!this.explainer) {
@@ -12700,6 +12773,7 @@ var ConstraintMCPServer = class {
           errors: result.errors.concat(report?.errors || []),
           warnings: result.warnings,
           meaningForEveryModel: report?.meanings.length ? report.meanings : void 0,
+          ...valid ? await this.doubts(args.description, constraint) : {},
           note: report?.note || void 0
         }, null, 2)
       }],
@@ -12777,7 +12851,8 @@ var ConstraintMCPServer = class {
         isError: true
       };
     }
-    return this.withReport(this.translator.generateTemplate(args.description));
+    const description = args.description;
+    return this.withReport(this.translator.generateTemplate(description), description);
   }
 };
 
@@ -12997,9 +13072,20 @@ function translateText(input) {
   });
   return translator.translate(input.description);
 }
+function crossCheckText(input) {
+  return crossCheck({
+    description: input.description,
+    constraint: input.constraint,
+    notes: input.notes,
+    domain: vocabularyToDSL(void 0, input.types),
+    complete: input.complete
+  });
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   createMCPHandler,
+  crossCheckText,
+  domainNotes,
   explainText,
   translateText,
   vocabularyToDSL

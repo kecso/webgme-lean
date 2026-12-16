@@ -126,6 +126,11 @@ a.btn.lean-quiet-btn.active,
     color: #8a6d3b;
 }
 
+.lean-nl-note {
+    color: #5b6670;
+    font-size: 12px;
+}
+
 .lean-nl-ok {
     color: #3c763d;
 }
