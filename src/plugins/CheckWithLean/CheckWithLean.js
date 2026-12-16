@@ -15,10 +15,9 @@ define([
     'webgme-lean/metaLanguage',
     'webgme-lean/leanFix',
     'webgme-lean/leanCheck',
-    'crypto',
+    'webgme-lean/leanRun',
     'fs',
-    'path',
-    'child_process'
+    'path'
 ], function (
     PluginBase,
     pluginMetadata,
@@ -26,12 +25,16 @@ define([
     metaLanguage,
     leanFix,
     leanCheck,
-    crypto,
+    leanRun,
     fs,
-    path,
-    childProcess
+    path
 ) {
     'use strict';
+
+    var leanDirectory = leanRun.leanDirectory,
+        runCommand = leanRun.runCommand,
+        sha256 = leanRun.sha256,
+        withLock = leanRun.withLock;
 
     pluginMetadata = JSON.parse(pluginMetadata);
 
@@ -116,69 +119,9 @@ define([
         return types;
     }
 
-    /**
-     * The Lean project the generated file is checked in: WEBGME_LEAN_DIR, else the app's own
-     * lean/, else the one shipped with webgme-lean when the app depends on it.
-     */
-    function leanDirectory() {
-        var candidates = [
-            process.env.WEBGME_LEAN_DIR,
-            path.join(process.cwd(), 'lean'),
-            path.join(process.cwd(), 'node_modules', 'webgme-lean', 'lean')
-        ].filter(Boolean);
-        var i;
-        for (i = 0; i < candidates.length; i += 1) {
-            if (fs.existsSync(path.join(candidates[i], 'lean-toolchain'))) {
-                return candidates[i];
-            }
-        }
-        return candidates[0];
-    }
-
     function projectName(plugin) {
         var id = plugin.projectId || plugin.projectName || 'Domain';
         return String(id).split('+').pop() || 'Domain';
-    }
-
-    function runCommand(args, cwd, timeoutMs) {
-        return new Promise(function (resolve) {
-            var proc;
-            var stdout = '';
-            var stderr = '';
-            var timer;
-            try {
-                // A process group of its own, so that the time limit also stops the lean that lake starts.
-                proc = childProcess.spawn(args[0], args.slice(1), {cwd: cwd, detached: true});
-            } catch (err) {
-                resolve({code: 127, stdout: '', stderr: err.message || String(err), args: args});
-                return;
-            }
-            timer = setTimeout(function () {
-                try {
-                    process.kill(-proc.pid, 'SIGKILL');
-                } catch (err) {
-                    proc.kill('SIGKILL');
-                }
-            }, timeoutMs || 120000);
-            proc.stdout.on('data', function (chunk) {
-                stdout += chunk.toString();
-            });
-            proc.stderr.on('data', function (chunk) {
-                stderr += chunk.toString();
-            });
-            proc.on('error', function (err) {
-                clearTimeout(timer);
-                resolve({code: 127, stdout: stdout, stderr: err.message || String(err), args: args});
-            });
-            proc.on('close', function (code) {
-                clearTimeout(timer);
-                resolve({code: code, stdout: stdout, stderr: stderr, args: args});
-            });
-        });
-    }
-
-    function sha256(text) {
-        return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
     }
 
     function writeIfChanged(filePath, contents) {
@@ -302,53 +245,6 @@ define([
                 fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
             }
             return results;
-        });
-    }
-
-    /**
-     * Run one check at a time in a Lean project. The generated modules are shared files, so without
-     * this a second check could replace them while Lean reads them, and a result would be recorded
-     * for the wrong model.
-     */
-    function withLock(leanDir, task) {
-        var lockPath = path.join(leanDir, 'Generated', '.lock');
-        var deadline = Date.now() + 10 * 60 * 1000;
-
-        function ownerIsGone() {
-            try {
-                process.kill(Number(fs.readFileSync(lockPath, 'utf8')), 0);
-                return false;
-            } catch (err) {
-                return err.code === 'ESRCH';
-            }
-        }
-
-        function acquire() {
-            fs.mkdirSync(path.dirname(lockPath), {recursive: true});
-            try {
-                fs.writeFileSync(lockPath, String(process.pid), {flag: 'wx'});
-                return Promise.resolve();
-            } catch (err) {
-                if (err.code !== 'EEXIST') {
-                    return Promise.reject(err);
-                }
-            }
-            if (ownerIsGone()) {
-                fs.rmSync(lockPath, {force: true});
-                return acquire();
-            }
-            if (Date.now() > deadline) {
-                return Promise.reject(new Error('Another Lean check is still running (' + lockPath + ').'));
-            }
-            return new Promise(function (resolve) {
-                setTimeout(resolve, 200);
-            }).then(acquire);
-        }
-
-        return acquire().then(function () {
-            return Promise.resolve().then(task).finally(function () {
-                fs.rmSync(lockPath, {force: true});
-            });
         });
     }
 

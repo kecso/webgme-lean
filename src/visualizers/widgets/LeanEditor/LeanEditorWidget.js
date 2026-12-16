@@ -949,7 +949,12 @@ define([
                         self._insertText(result.body.constraint);
                         self._hideDialog();
                     });
+                    var compiled = document.createElement('p');
+                    compiled.className = result.body.compiled ? 'lean-nl-ok' : 'lean-nl-warning';
+                    compiled.textContent = result.body.compiled ? 'Lean compiled this rule.' :
+                        'This rule was not compiled. ' + (result.body.compileNote || '');
                     status.appendChild(preview);
+                    status.appendChild(compiled);
                     if (note.textContent) {
                         status.appendChild(note);
                     }

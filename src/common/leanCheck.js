@@ -2512,7 +2512,34 @@
         });
     }
 
+    /**
+     * Why Lean refuses a rule, from compiling it without a model. An error inside a theorem for every model
+     * is the generator's, not the rule's, and is left out.
+     */
+    function ruleErrors(source, log, general) {
+        var decls = declarations(source);
+        var theorems = (general || []).map(function (item) { return item.name; });
+        return leanErrors(log).filter(function (error) {
+            var nearest = null;
+            decls.forEach(function (decl) {
+                if (decl.line <= error.line) {
+                    nearest = decl;
+                }
+            });
+            return !nearest || theorems.indexOf(nearest.name) === -1;
+        }).slice(0, 1).map(function (error) {
+            // A value of one kind where another is needed: say it in the terms of the rule.
+            var text = error.lines.join(' ');
+            if (/type mismatch|failed to synthesize/.test(text) && /\b(String|Int|Nat|Bool|Float)\b/.test(text)) {
+                return 'Lean refuses this rule: it compares or uses a value of the wrong kind (text, number, true/false). ' +
+                    'Text values are written in quotes. Lean says: ' + error.lines.slice(0, 6).join(' ').slice(0, 400);
+            }
+            return 'Lean refuses this rule: ' + error.lines.slice(0, 6).join(' ').slice(0, 400);
+        });
+    }
+
     return {
+        ruleErrors: ruleErrors,
         generalResults: generalResults,
         theoremResults: theoremResults,
         buildProgram: buildProgram,

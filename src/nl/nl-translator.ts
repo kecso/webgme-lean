@@ -16,6 +16,8 @@ import { parseConstraint } from '../dsl/parser';
 import { defaultLexer } from '../dsl/lexer';
 import { checkText } from '../common/constraintCheck';
 
+export type DraftCheck = (constraint: string) => string[] | Promise<string[]>;
+
 export interface TranslationConfig {
   domainDSL: DomainDSL;
   /** 
@@ -29,8 +31,8 @@ export interface TranslationConfig {
   constraintSetName?: string;
   /** Target root type (defaults to first type in DSL) */
   rootType?: string;
-  /** Further check of a draft that parses, such as whether Lean can state it. Returns the problems. */
-  check?: (constraint: string) => string[];
+  /** Further check of a draft that parses: whether Lean compiles it. Returns the problems. */
+  check?: DraftCheck;
 }
 
 export interface LLMProvider {
@@ -139,7 +141,7 @@ export class NLConstraintTranslator {
   private existingConstraints: string;
   private constraintSetName: string;
   private rootType: string;
-  private check: (constraint: string) => string[];
+  private check: DraftCheck;
 
   constructor(config: TranslationConfig) {
     this.domainDSL = config.domainDSL;
@@ -185,7 +187,7 @@ export class NLConstraintTranslator {
 
         const validation = this.validateConstraint(parsed.constraint);
         if (validation.valid) {
-          validation.errors = this.check(parsed.constraint);
+          validation.errors = await this.check(parsed.constraint);
           validation.valid = validation.errors.length === 0;
         }
         if (validation.valid) {
@@ -415,7 +417,7 @@ Followed by a brief explanation in natural language.`;
     const problems = errors.length ? errors.map(error => `- ${error}`).join('\n') : '- The constraint does not parse.';
     return `${generateCompactContext(this.domainDSL)}
 
-The constraint for this description does not parse yet:
+The constraint for this description is not accepted yet:
 
 "${description}"
 

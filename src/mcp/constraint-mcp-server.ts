@@ -11,12 +11,27 @@
  * to provide AI-assisted constraint authoring.
  */
 
-import { NLConstraintTranslator, type TranslationConfig, type LLMProvider } from '../nl/nl-translator';
-import { ConstraintExplainer, type ExplanationConfig } from '../nl/constraint-explainer';
-import { createDomainContext, generateCompactContext } from '../nl/domain-context';
+import { NLConstraintTranslator, type LLMProvider, type TranslationResult } from '../nl/nl-translator';
+import { ConstraintExplainer } from '../nl/constraint-explainer';
+import { createDomainContext } from '../nl/domain-context';
 import { DomainDSL } from '../generator/dsl-generator';
 import { Metamodel } from '../common/types';
 import { generateDomainDSL } from '../generator/dsl-generator';
+
+/** What Lean said about a constraint (src/common/leanDraft.js). */
+export interface CompileReport {
+  status: 'compiled' | 'not valid' | 'no verdict' | 'unavailable';
+  errors: string[];
+  note: string;
+  /** What the rule means for every model, proved by Lean. */
+  meanings: string[];
+}
+
+export type CompileDraft = (constraint: string) => Promise<CompileReport>;
+
+const NOT_COMPILED: CompileReport = {
+  status: 'unavailable', errors: [], note: 'This server does not run Lean: only the grammar was checked.', meanings: []
+};
 
 export interface MCPServerConfig {
   /** Domain DSL or Metamodel to generate it from */
@@ -28,6 +43,12 @@ export interface MCPServerConfig {
   serverName?: string;
   /** Server version */
   version?: string;
+  /** Compiles a constraint with Lean. Without it the tools say that nothing was compiled. */
+  compile?: CompileDraft;
+  /** Constraints the project already has, as context for a new one. */
+  existingConstraints?: string;
+  /** The concept that the constraints are about. */
+  rootType?: string;
 }
 
 export interface MCPTool {
@@ -67,11 +88,17 @@ export class ConstraintMCPServer {
   private llmProvider: LLMProvider | null = null;
   private serverName: string;
   private version: string;
+  private compile: CompileDraft | null;
+  private existingConstraints: string;
+  private rootType: string | undefined;
 
   constructor(config: MCPServerConfig = {}) {
     this.serverName = config.serverName || 'webgme-lean-constraints';
     this.version = config.version || '1.0.0';
     this.llmProvider = config.llmProvider || null;
+    this.compile = config.compile || null;
+    this.existingConstraints = config.existingConstraints || '';
+    this.rootType = config.rootType;
 
     if (config.domainDSL) {
       this.setDomainDSL(config.domainDSL);
@@ -108,7 +135,10 @@ export class ConstraintMCPServer {
     if (this.domainDSL) {
       this.translator = new NLConstraintTranslator({
         domainDSL: this.domainDSL,
-        llmProvider: this.llmProvider || undefined
+        llmProvider: this.llmProvider || undefined,
+        existingConstraints: this.existingConstraints,
+        rootType: this.rootType,
+        check: async constraint => (await this.compileDraft(constraint)).errors
       });
 
       this.explainer = new ConstraintExplainer({
@@ -116,6 +146,42 @@ export class ConstraintMCPServer {
         llmProvider: this.llmProvider || undefined
       });
     }
+  }
+
+  // The draft was just compiled by the translator when it is asked for again, so the last answer is kept.
+  private last: { constraint: string; report: Promise<CompileReport> } | null = null;
+
+  private compileDraft(constraint: string): Promise<CompileReport> {
+    if (!this.compile) {
+      return Promise.resolve(NOT_COMPILED);
+    }
+    if (!this.last || this.last.constraint !== constraint) {
+      this.last = { constraint, report: this.compile(constraint) };
+    }
+    return this.last.report;
+  }
+
+  // What the client is told about a draft: whether Lean compiled it is always part of the answer.
+  private async withReport(result: TranslationResult, note?: string): Promise<MCPToolResult> {
+    const report = result.success && result.constraint ? await this.compileDraft(result.constraint) : null;
+    const success = result.success && !(report && report.errors.length);
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          success,
+          constraint: result.constraint,
+          name: result.constraintName,
+          severity: result.severity,
+          compiledByLean: !!report && report.status === 'compiled',
+          meaningForEveryModel: report && report.meanings.length ? report.meanings : undefined,
+          explanation: result.explanation,
+          errors: report && report.errors.length ? report.errors : result.validationErrors,
+          note: [note, report && report.note].filter(Boolean).join(' ') || undefined
+        }, null, 2)
+      }],
+      isError: !success
+    };
   }
 
   /**
@@ -177,7 +243,7 @@ export class ConstraintMCPServer {
       },
       {
         name: 'validate_constraint',
-        description: 'Check if a constraint expression is syntactically valid and uses correct types/attributes.',
+        description: 'Compile a constraint with Lean against this project\'s metamodel. Always call this on a constraint before you offer it or save it, and after every change to it. Only "compiledByLean": true means that the constraint is valid; never claim it otherwise.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -238,13 +304,13 @@ export class ConstraintMCPServer {
         case 'explain_constraint':
           return await this.handleExplainConstraint(call.arguments);
         case 'validate_constraint':
-          return this.handleValidateConstraint(call.arguments);
+          return await this.handleValidateConstraint(call.arguments);
         case 'get_domain_info':
           return this.handleGetDomainInfo(call.arguments);
         case 'get_constraint_syntax':
           return this.handleGetConstraintSyntax();
         case 'generate_constraint_template':
-          return this.handleGenerateTemplate(call.arguments);
+          return await this.handleGenerateTemplate(call.arguments);
         default:
           return {
             content: [{ type: 'text', text: `Unknown tool: ${call.name}` }],
@@ -275,70 +341,19 @@ export class ConstraintMCPServer {
       });
     }
 
-    if (this.llmProvider) {
-      const result = await this.translator.translate(description);
-      
-      if (result.success) {
-        return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({
-              success: true,
-              constraint: result.constraint,
-              name: result.constraintName,
-              severity: result.severity,
-              explanation: result.explanation
-            }, null, 2)
-          }]
-        };
-      } else {
-        const templateResult = this.translator.generateTemplate(description);
-        
-        if (templateResult.success) {
-          return {
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                success: true,
-                constraint: templateResult.constraint,
-                name: templateResult.constraintName,
-                severity: templateResult.severity,
-                note: 'Generated using pattern matching (LLM translation failed)'
-              }, null, 2)
-            }]
-          };
-        }
-        
-        return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({
-              success: false,
-              errors: result.validationErrors,
-              llmOutput: result.rawLLMOutput
-            }, null, 2)
-          }],
-          isError: true
-        };
-      }
-    } else {
-      const result = this.translator.generateTemplate(description);
-      
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify({
-            success: result.success,
-            constraint: result.constraint,
-            name: result.constraintName,
-            severity: result.severity,
-            errors: result.validationErrors,
-            note: result.success ? 'Generated using pattern matching' : 'No pattern matched. Consider using LLM-based translation.'
-          }, null, 2)
-        }],
-        isError: !result.success
-      };
+    if (!this.llmProvider) {
+      const template = this.translator.generateTemplate(description);
+      return this.withReport(template, template.success ? 'Generated using pattern matching.' :
+        'No pattern matched. Consider using LLM-based translation.');
     }
+    const result = await this.translator.translate(description);
+    if (result.success) {
+      return this.withReport(result);
+    }
+    const template = this.translator.generateTemplate(description);
+    return template.success
+      ? this.withReport(template, 'Generated using pattern matching (LLM translation failed).')
+      : this.withReport(result);
   }
 
   private async handleExplainConstraint(args: Record<string, unknown>): Promise<MCPToolResult> {
@@ -384,7 +399,7 @@ export class ConstraintMCPServer {
     }
   }
 
-  private handleValidateConstraint(args: Record<string, unknown>): MCPToolResult {
+  private async handleValidateConstraint(args: Record<string, unknown>): Promise<MCPToolResult> {
     if (!this.translator) {
       return {
         content: [{ type: 'text', text: 'Domain not configured.' }],
@@ -394,17 +409,23 @@ export class ConstraintMCPServer {
 
     const constraint = args.constraint as string;
     const result = this.translator.validateConstraint(constraint);
-    
+    const report = result.valid ? await this.compileDraft(constraint) : null;
+    // With Lean at hand only a compiled rule is valid. Without it the grammar is all there is, and the note says so.
+    const valid = result.valid && (!this.compile || report?.status === 'compiled');
+
     return {
       content: [{
         type: 'text',
         text: JSON.stringify({
-          valid: result.valid,
-          errors: result.errors,
-          warnings: result.warnings
+          valid,
+          compiledByLean: report?.status === 'compiled',
+          errors: result.errors.concat(report?.errors || []),
+          warnings: result.warnings,
+          meaningForEveryModel: report?.meanings.length ? report.meanings : undefined,
+          note: report?.note || undefined
         }, null, 2)
       }],
-      isError: !result.valid
+      isError: !valid
     };
   }
 
@@ -479,7 +500,7 @@ export class ConstraintMCPServer {
     };
   }
 
-  private handleGenerateTemplate(args: Record<string, unknown>): MCPToolResult {
+  private async handleGenerateTemplate(args: Record<string, unknown>): Promise<MCPToolResult> {
     if (!this.translator) {
       return {
         content: [{ type: 'text', text: 'Domain not configured.' }],
@@ -487,22 +508,7 @@ export class ConstraintMCPServer {
       };
     }
 
-    const description = args.description as string;
-    const result = this.translator.generateTemplate(description);
-    
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          success: result.success,
-          constraint: result.constraint,
-          name: result.constraintName,
-          severity: result.severity,
-          errors: result.validationErrors
-        }, null, 2)
-      }],
-      isError: !result.success
-    };
+    return this.withReport(this.translator.generateTemplate(args.description as string));
   }
 }
 

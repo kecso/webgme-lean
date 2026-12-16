@@ -3,6 +3,7 @@
 
 var assert = require('assert'),
     leanllm = require('../../src/routers/leanllm/leanllm'),
+    leanDraft = require('../../src/common/leanDraft'),
     nl = require('../../src/routers/leanllm/nl-bundle');
 
 function concept(name, extra) {
@@ -33,6 +34,56 @@ describe('drafting a constraint from a description', function () {
             assert.ok(/descendants\(Tank\)/.test(result.constraint));
             assert.ok(/write descendants\(Tank\)/.test(prompts[1]), prompts[1]);
             assert.deepStrictEqual(read(result.constraint).general.map(function (item) { return item.name; }), ['Watched_without_Alarm']);
+        });
+    });
+
+    it('compiles every draft with Lean and sends back what the compiler says', function () {
+        this.timeout(120000);
+        var compile = leanllm.compilerFor(TYPES, 'Plant');
+        var prompts = [];
+        var answers = ['t.Id > 3', 't.Id != ""'].map(function (body) {
+            return '```constraint\nconstraint HasId [error]\nforall t in descendants(Tank): ' + body + '\n```';
+        });
+        return nl.translateText({
+            description: 'Every tank has an Id.', rootType: 'Plant', types: TYPES,
+            check: function (text) { return compile(text).then(function (report) { return report.errors; }); },
+            complete: function (prompt) { prompts.push(prompt); return Promise.resolve(answers[prompts.length - 1]); }
+        }).then(function (result) {
+            assert.strictEqual(result.success, true);
+            assert.ok(/wrong kind \(text, number/.test(prompts[1]), prompts[1]);
+            assert.ok(/t.Id != ""/.test(result.constraint));
+            return Promise.all([compile(result.constraint), compile(DEEP.replace(/```(constraint)?/g, ''))]);
+        }).then(function (reports) {
+            assert.deepStrictEqual(reports.map(function (report) { return report.status; }), ['compiled', 'compiled']);
+            assert.ok(/taking away one Alarm/.test(reports[1].meanings[0]));
+        });
+    });
+
+    it('never calls a draft compiled when Lean did not compile it', function () {
+        var read = leanllm.leanReader(TYPES, 'Plant');
+        var rule = DEEP.replace(/```(constraint)?/g, '');
+        return Promise.all([
+            leanDraft.compileDraft(read, rule, {leanDir: '/nowhere'}),
+            leanllm.compilerFor(TYPES, 'Nothing')(rule)
+        ]).then(function (reports) {
+            assert.deepStrictEqual(reports.map(function (report) { return report.status; }), ['unavailable', 'unavailable']);
+        });
+    });
+
+    it('gives the bot a verdict only from the compiler', function () {
+        this.timeout(120000);
+        var bot = nl.createMCPHandler({
+            metamodel: {name: 'Draft', rootType: 'Plant', nodes: TYPES}, rootType: 'Plant', compile: leanllm.compilerFor(TYPES, 'Plant')
+        });
+        function ask(body) {
+            return bot.handleRequest({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+                name: 'validate_constraint', arguments: {constraint: 'constraint C [error]\nforall t in descendants(Tank): ' + body}
+            }}).then(function (answer) { return JSON.parse(answer.result.content[0].text); });
+        }
+        return Promise.all([ask('t.Id != ""'), ask('t.Id > 3'), ask('t->nothing != null')]).then(function (answers) {
+            assert.deepStrictEqual(answers.map(function (item) { return [item.valid, item.compiledByLean]; }),
+                [[true, true], [false, false], [false, false]]);
+            assert.ok(/no pointer "nothing"/.test(answers[2].errors[0]));
         });
     });
 

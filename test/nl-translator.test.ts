@@ -313,7 +313,7 @@ describe('translate repair', () => {
     });
     const result = await translator.translate('every state has a name');
     expect(calls.length).toBe(2);
-    expect(calls[1]).toContain('does not parse');
+    expect(calls[1]).toContain('is not accepted yet');
     expect(result.success).toBe(true);
     expect(result.constraint).toContain('forall s in State:');
     expect(result.validationErrors).toBeUndefined();

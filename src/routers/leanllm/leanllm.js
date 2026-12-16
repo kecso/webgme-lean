@@ -4,7 +4,7 @@
  * leanllm router.
  *
  * Explain turns a constraint into a sentence on the server. No model is required.
- * Translate sends a description to an OpenAI-compatible /v1/chat/completions endpoint
+ * Translate compiles every draft with Lean. It sends a description to an OpenAI-compatible /v1/chat/completions endpoint
  * (vLLM, llama.cpp, or Ollama). Settings live on the component:
  *
  *   config.rest.components.leanllm.options.llm = { backend, baseUrl, model, apiKey }
@@ -13,10 +13,13 @@
  * That is the same set gmebot's cback router reads, so one environment can drive both later.
  */
 
+const util = require('util');
 const express = require('express');
 const nl = require('./nl-bundle');
-const leanFix = require('../../common/leanFix');
 const leanCheck = require('../../common/leanCheck');
+const leanDraft = require('../../common/leanDraft');
+const metaLanguage = require('../../common/metaLanguage');
+const constraintCheck = require('../../common/constraintCheck');
 
 const router = express.Router();
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000/v1';
@@ -197,29 +200,57 @@ async function chatComplete(settings, prompt, systemPrompt) {
     }
 }
 
-/**
- * States a draft in Lean without running it: the problems that keep it from being checked, or what it
- * would mean for every model, in sentences that come from its form and not from the language model.
- */
-function leanReader(types, scope) {
-    const dsl = leanFix.generateDomainDSL({ name: 'Draft', rootType: scope, nodes: types });
-    const byName = {};
-    dsl.typeDefinitions.forEach(function (type) { byName[type.name] = type; });
-    return function (constraint) {
-        const body = constraint.replace(/^\s*constraintset\b.*$/m, '');
-        return leanCheck.buildProgram({
-            domainSource: 'namespace Draft', scopeType: scope, types: byName, rootId: '/',
-            text: 'constraintset Draft for ' + (/^[A-Za-z_]\w*$/.test(scope) ? scope : '«' + scope + '»') + '\n' + body,
-            nodes: [{ id: '/', name: '', metaType: scope, attributes: {}, pointers: {}, sets: {}, children: [] }]
-        });
-    };
-}
-
 // The concept that the constraint set in the editor is for, when it names one.
 function scopeOf(existing, types, rootType) {
     const named = /^\s*constraintset\s+\S+\s+for\s+(?:«([^»\n]*)»|(\S+))/m.exec(existing || '');
     const name = named && (named[1] || named[2]);
     return types.some(function (type) { return type && type.name === name; }) ? name : rootType;
+}
+
+/** Compiles drafts about one concept. The same text is compiled once. */
+function compilerFor(types, scope) {
+    const known = types.some(function (type) { return type && type.name === scope; });
+    const read = known && leanDraft.leanReader(types, scope);
+    const reports = new Map();
+    return function (constraint) {
+        if (!known) {
+            return Promise.resolve({
+                status: 'unavailable', errors: [], meanings: [],
+                note: 'Not compiled: choose a scope concept first, so that Lean knows what the rule is about.'
+            });
+        }
+        if (!reports.has(constraint)) {
+            reports.set(constraint, leanDraft.compileDraft(read, constraint));
+        }
+        return reports.get(constraint);
+    };
+}
+
+const domains = new Map();      // the last few metamodels that were read, by project, model version and scope
+
+async function projectDomain(middlewareOpts, logger, projectId, branch, wanted, userId) {
+    const Core = global.requireJS('common/core/coreQ');
+    const project = await middlewareOpts.safeStorage.openProject({ projectId: projectId, username: userId });
+    const commitHash = await project.getBranchHash(branch);
+    if (!commitHash) {
+        throw new Error('There is no branch ' + branch + '.');
+    }
+    const commit = await util.promisify(project.loadObject.bind(project))(commitHash);
+    const key = [projectId, commit.root, wanted].join(' ');
+    if (!domains.has(key)) {
+        const core = new Core(project, { globConf: middlewareOpts.gmeConfig, logger: logger.fork('core') });
+        const root = await core.loadRoot(commit.root);
+        const types = leanCheck.metamodelNodes(metaLanguage.buildLanguage(core, root));
+        const stored = constraintCheck.readStored(core.getRegistry(root, 'constraints'));
+        const metaRoot = core.getMetaType(root);
+        const scope = types.some(function (type) { return type.name === wanted; }) ? wanted : scopeOf(stored.text, types, stored.scope === constraintCheck.DEFAULT_SCOPE && metaRoot ?
+            String(core.getAttribute(metaRoot, 'name')) : stored.scope);
+        if (domains.size >= 8) {
+            domains.delete(domains.keys().next().value);
+        }
+        domains.set(key, { types: types, scope: scope, text: stored.text, compile: compilerFor(types, scope) });
+    }
+    return domains.get(key);
 }
 
 function initialize(middlewareOpts) {
@@ -292,27 +323,57 @@ function initialize(middlewareOpts) {
             const types = Array.isArray(req.body.types) ? req.body.types : [];
             const existing = typeof req.body.existing === 'string' ? req.body.existing : '';
             const scope = scopeOf(existing, types, typeof req.body.rootType === 'string' ? req.body.rootType : '');
-            const read = types.some(function (type) { return type && type.name === scope; }) && leanReader(types, scope);
+            const compile = compilerFor(types, scope);
             const result = await nl.translateText({
                 description: description,
                 existing: existing,
                 rootType: scope,
                 types: types,
-                check: read ? function (constraint) {
-                    const program = read(constraint);
-                    return program.ok ? [] : [program.error];
-                } : undefined,
+                check: function (constraint) {
+                    return compile(constraint).then(function (report) { return report.errors; });
+                },
                 complete: function (prompt, systemPrompt) {
                     return chatComplete(current, prompt, systemPrompt);
                 }
             });
-            if (result && result.success && read) {
-                result.meanings = read(result.constraint).general.map(function (item) { return item.meaning; });
+            if (result && result.success) {
+                const report = await compile(result.constraint);
+                result.compiled = report.status === 'compiled';
+                result.compileNote = report.note;
+                result.meanings = report.meanings;
             }
             res.status(result && result.success ? 200 : 422).json(result);
         } catch (err) {
             logger.error('translate failed', err);
             res.status(500).json({ error: err.message || String(err) });
+        }
+    });
+
+    /**
+     * The bot's tools for one project, as MCP over HTTP. The metamodel, the scope and the constraints come
+     * from the project itself, so the bot cannot be wrong about them. The tools read; they save nothing.
+     */
+    router.post('/mcp/:projectId', async function (req, res, next) {
+        try {
+            const project = await projectDomain(middlewareOpts, logger, req.params.projectId,
+                String(req.query.branch || 'master'), String(req.query.scope || ''), middlewareOpts.getUserId(req));
+            const current = resolveLlm(middlewareOpts.gmeConfig);
+            const handler = nl.createMCPHandler({
+                metamodel: { name: 'Draft', rootType: project.scope, nodes: project.types },
+                rootType: project.scope,
+                existingConstraints: project.text,
+                compile: project.compile,
+                llmProvider: current.configured ? {
+                    complete: function (prompt, systemPrompt) { return chatComplete(current, prompt, systemPrompt); }
+                } : undefined
+            });
+            await handler.expressMiddleware()(req, res, next);
+        } catch (err) {
+            logger.error('mcp failed: ' + (err && err.message));
+            res.status(/[Nn]ot authorized|not exist|no branch/i.test(err && err.message) ? 404 : 500).json({
+                jsonrpc: '2.0', id: req.body && req.body.id || null,
+                error: { code: -32603, message: (err && err.message) || 'The project could not be read.' }
+            });
         }
     });
 
@@ -338,6 +399,7 @@ module.exports = {
     start: start,
     stop: stop,
     resolveLlm: resolveLlm,
-    leanReader: leanReader,
+    leanReader: leanDraft.leanReader,
+    compilerFor: compilerFor,
     scopeOf: scopeOf
 };
