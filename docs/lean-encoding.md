@@ -12,6 +12,10 @@ Each meta concept is one section, opened by a line such as `-- State definitions
 
 `_id` is the node's identity. `_type` is the concept the node was created as, with one constructor per concept (`cState`, `cInit`, `cFCO`). `Coe` upcasts a concept to its base. The created-as concept stays on `_type` after that upcast, so an `Init` stored where a `State` is required is still `.cInit`.
 
+## Ids
+
+A node's `_id` is its WebGME path, written as a number: the characters of the path are the bytes of the number, so `/2/k` is `0x2f322f6b`. Different paths always give different numbers, and `_NodeId.path` turns a number back into the path for messages. The kernel compares numbers at once but text character by character. With ids as text, looking up the elements took about 30 of the 37 s in the largest check of BlueROV's safety argument, and the rule itself 3 s.
+
 ## Pointers
 
 Every pointer field is `Option` of the pointer's meta target. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, holds an `_NodeId` instead of a value. A pointer with several target types is an inductive with one constructor per target.
@@ -58,7 +62,7 @@ def _StateChart_child_cardinality (m : StateChart) : Bool :=
 
 The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
 
-The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees (`if id.path < "…"`, `if i < …`) rather than one long `if … else` chain, which Lean cannot elaborate beyond a few hundred nodes. A leaf still compares the whole id, so a wrong split can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees (`if id.key < 0x…`, `if i < …`) rather than one long `if … else` chain, which Lean cannot elaborate beyond a few hundred nodes. A leaf still compares the whole id, so a wrong split can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
 
 ## Constraints
 
@@ -117,9 +121,7 @@ def RequirementIdsUnique (checked : Requirements_Model) [_Descendants Requiremen
 ```
 
 The model module supplies the instance. It numbers the nodes in the order it defines them and walks
-containment by number, because the kernel compares numbers natively but compares ids (strings) one
-character at a time. On the BlueROV requirements tree (73 nodes, 33 requirements) this took the two
-constraints from about 18 s to about 2 s.
+containment by these small numbers.
 
 ```lean
 def _kids : Nat → List Nat          -- each node's children, by number

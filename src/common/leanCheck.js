@@ -1164,8 +1164,20 @@
         return '(some ' + pointerTerm(pointer, target, nodesById) + ')';
     }
 
+    // A WebGME path as a number: its characters are the bytes, so different paths give different numbers.
+    // In hexadecimal, two digits are one character: "/2" is 0x2f32.
+    function idNumber(id) {
+        return '0x' + Array.from(id === '' ? '/' : id).map(function (character) {
+            var code = character.codePointAt(0);
+            if (code < 16 || code > 127) {
+                throw new Error('The path ' + id + ' has a character that Lean cannot be given as part of an id.');
+            }
+            return code.toString(16);
+        }).join('');
+    }
+
     function idTerm(id) {
-        return '⟨' + leanString(id === '' ? '/' : id) + '⟩';
+        return '⟨' + idNumber(id) + '⟩';
     }
 
     // The target as a value of the pointer's or set's declared type.
@@ -1231,21 +1243,21 @@
         var parentId = parentOf[node.id];
         var childIds = node.children || [];
         var lines = ['def ' + name + ' : ' + leanIdent(node.metaType) + ' := {'];
-        lines.push('  _id := ⟨' + leanString(node.id === '' ? '/' : node.id) + '⟩');
+        lines.push('  _id := ' + idTerm(node.id) + '  -- ' + (node.id === '' ? '/' : node.id));
         lines.push('  _type := .' + ctorIdent(node.metaType));
         lines.push('  name := ' + leanString(node.name || ''));
         lines.push('  _parent := ' + (parentId
-            ? 'some ⟨' + leanString(parentId === '' ? '/' : parentId) + '⟩'
+            ? 'some ' + idTerm(parentId)
             : 'none'));
         lines.push('  _containment := ' + listTerm(childIds.map(function (childId) {
-            return '⟨' + leanString(childId === '' ? '/' : childId) + '⟩';
+            return idTerm(childId);
         })));
         // Every pointer the node has set, wherever its target is. "Required" and `!= null` read this.
         lines.push('  _pointers := [' + Object.keys(node.pointers || {}).sort().filter(function (name) {
             return !!node.pointers[name];
         }).map(function (name) {
             var targetId = node.pointers[name];
-            return '(' + leanString(name) + ', ⟨' + leanString(targetId === '' ? '/' : targetId) + '⟩)';
+            return '(' + leanString(name) + ', ' + idTerm(targetId) + ')';
         }).join(', ') + ']');
         inherited(types, node.metaType, 'attributes').forEach(function (attribute) {
             if (attribute.name === 'name') {
@@ -1357,17 +1369,9 @@
         return lines;
     }
 
-    // Lean's order on strings: character by character, by code point.
-    function codePointCompare(a, b) {
-        var left = Array.from(a);
-        var right = Array.from(b);
-        var i;
-        for (i = 0; i < Math.min(left.length, right.length); i += 1) {
-            if (left[i] !== right[i]) {
-                return left[i].codePointAt(0) - right[i].codePointAt(0);
-            }
-        }
-        return left.length - right.length;
+    // The order of the numbers: a longer path is a larger number (no path starts with a zero byte).
+    function idCompare(a, b) {
+        return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
     }
 
     // A lookup as a balanced search tree, so a model with thousands of nodes does not nest
@@ -1385,10 +1389,10 @@
 
     function lookupTree(param, cases, fallback, indent) {
         var sorted = cases.slice().sort(function (a, b) {
-            return typeof a.key === 'number' ? a.key - b.key : codePointCompare(a.key, b.key);
+            return typeof a.key === 'number' ? a.key - b.key : idCompare(a.key, b.key);
         });
         function less(key) {
-            return typeof key === 'number' ? param + ' < ' + key : param + '.path < ' + leanString(key);
+            return typeof key === 'number' ? param + ' < ' + key : param + '.key < ' + idNumber(key);
         }
         function build(items, pad) {
             var mid;
@@ -1488,8 +1492,7 @@
 
     // Lean declarations every model with descendants(...) uses: the class the constraints read and
     // two walks over containment. They go before the constraint definitions. The walks index nodes
-    // by number, not by id: the kernel compares numbers natively but strings character by
-    // character, and a walk does a lookup per node.
+    // by their place in the model, which is a smaller number than the id.
     var DESCENDANTS_PRELUDE = [
         '-- Every node of type `node` below a `scope` node, at any depth.',
         'class _Descendants (scope node : Type) where',

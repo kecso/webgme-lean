@@ -453,8 +453,12 @@ var WebGMELeanFix = (() => {
     lines.push(`namespace ${namespace}`);
     lines.push("");
     lines.push(`structure ${techType("NodeId")} where`);
-    lines.push("  path : String");
+    lines.push("  key : Nat");
     lines.push("  deriving DecidableEq, Repr");
+    lines.push("");
+    lines.push("-- The WebGME path: the bytes of the number are its characters. Used in messages, not in proofs.");
+    lines.push("def _NodeId.path (id : _NodeId) : String :=");
+    lines.push("  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))");
     lines.push("");
     lines.push(`class ${techType("Contained")} (parent child : Type) where`);
     lines.push("  children : parent \u2192 List child");

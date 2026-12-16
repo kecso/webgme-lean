@@ -367,8 +367,14 @@ export function generateLeanTypes(dsl: DomainDSL): string {
   lines.push(`namespace ${namespace}`);
   lines.push('');
   lines.push(`structure ${techType('NodeId')} where`);
-  lines.push('  path : String');
+  // A number, not text: Lean's kernel compares numbers at once but text character by character. With text,
+  // looking up the elements took most of the time of a check.
+  lines.push('  key : Nat');
   lines.push('  deriving DecidableEq, Repr');
+  lines.push('');
+  lines.push('-- The WebGME path: the bytes of the number are its characters. Used in messages, not in proofs.');
+  lines.push('def _NodeId.path (id : _NodeId) : String :=');
+  lines.push('  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))');
   lines.push('');
   lines.push(`class ${techType('Contained')} (parent child : Type) where`);
   lines.push('  children : parent → List child');

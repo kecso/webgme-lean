@@ -11,8 +11,11 @@ var domain = [
     'namespace Demo',
     '',
     'structure _NodeId where',
-    '  path : String',
+    '  key : Nat',
     '  deriving DecidableEq, Repr',
+    '',
+    'def _NodeId.path (id : _NodeId) : String :=',
+    '  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))',
     '',
     'class _Contained (parent child : Type) where',
     '  children : parent → List child',
@@ -169,8 +172,8 @@ describe('leanCheck', function () {
         var program = programFor(1);
         assert.strictEqual(program.ok, true, program.error);
         assert.ok(program.source.indexOf('def checkedModel : Box :=') !== -1);
-        assert.ok(program.source.indexOf('_parent := some ⟨"/box"⟩') !== -1);
-        assert.ok(program.source.indexOf('_containment := [⟨"/item0"⟩]') !== -1);
+        assert.ok(program.source.indexOf('_parent := some ⟨0x2f626f78⟩') !== -1);
+        assert.ok(program.source.indexOf('_containment := [⟨0x2f6974656d30⟩]') !== -1);
         assert.ok(program.source.indexOf('theorem ExactlyOne_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_child_type_holds') !== -1);
@@ -592,8 +595,24 @@ describe('leanCheck descendants and unique', function () {
         });
     });
 
+    it('writes a path as a number that Lean can read back, and refuses one it cannot write', function () {
+        var nodes = nestedBox(['k1', 'k2', 'k3']);
+        var options = {domainSource: nestedDomain, scopeType: 'Box', rootId: '/box', nodes: nodes,
+            text: nestedText, types: nestedTypes};
+        var program = leanCheck.buildProgram(options);
+        assert.strictEqual(program.ok, true, program.error);
+        nodes.push({id: '/box/é', name: 'x', metaType: 'Item', children: [], attributes: {key: 'k'}, pointers: {}, sets: {}});
+        nodes[0].children.push('/box/é');
+        assert.strictEqual(leanCheck.buildProgram(options).ok, false);
+        needsLean.call(this);
+        return runLean(program.source.replace(/end Demo\s*$/, 'example : checkedModel._id.path = "/box" := by decide\n' +
+            'example : (_fco 1)._id.path = "' + nodes[1].id + '" := by decide\nend Demo\n')).then(function (result) {
+            assert.strictEqual(result.code, 0, result.output);
+        });
+    });
+
     it('finds every node when the model is large enough to split its lookups', function () {
-        // 40 items: the id lookups split on string order (/box/sub/i1 < /box/sub/i10 < /box/sub/i2)
+        // 40 items: the id lookups split on the order of their numbers (/box/sub/i1 < /box/sub/i2 < /box/sub/i10)
         // and the numbered ones on number order; a wrong split would drop an item.
         var nodes = nestedBox(['k1', 'k2', 'k3']);
         var i;
@@ -612,7 +631,7 @@ describe('leanCheck descendants and unique', function () {
             types: nestedTypes
         });
         assert.strictEqual(program.ok, true, program.error);
-        assert.ok(program.source.indexOf('if id.path < "') !== -1);
+        assert.ok(program.source.indexOf('if id.key < 0x') !== -1);
         assert.ok(program.source.indexOf('if i < ') !== -1);
         needsLean.call(this);
         return runLean(program.source).then(function (result) {
