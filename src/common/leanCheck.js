@@ -2484,7 +2484,7 @@
             (options.always || []).forEach(function (rule) {
                 rule.needs.forEach(function (need) {
                     if (need.theorem === stem + '_holds') {
-                        found = (found ? found.split(' is not shown')[0] + ', ' : '') + rule.constraint + ' is not shown. ' + need.text;
+                        found = (found ? found.split('. ')[0] + ', ' : 'Not shown: ') + rule.constraint + '. ' + need.text;
                     }
                 });
             });

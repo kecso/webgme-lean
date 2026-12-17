@@ -90,7 +90,7 @@ describe('always(...) (docs/always.md)', function () {
         assert.deepStrictEqual(found.items[1].brokenBy, [{id: '/1/b', name: 'b'}]);
         assert.ok(/not say that the rule is broken.*fuller than that/.test(found.items[1].detail), found.items[1].detail);
         assert.strictEqual(found.results.status, 'failed');
-        assert.ok(found.diagnosis.failures.some(function (failure) { return /Low is not shown/.test(failure.detail); }), JSON.stringify(found.diagnosis));
+        assert.ok(found.diagnosis.failures.some(function (failure) { return /^Not shown: Low\./.test(failure.detail); }), JSON.stringify(found.diagnosis));
     });
 
     it('is not shown when the model is none the theory is about, although Lean takes the theorem itself', function () {

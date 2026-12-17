@@ -357,7 +357,7 @@ define([
         return 'All checks passed.';
     }
 
-    function summarizeResult(settings, diagnosis, text, nodes, rootId) {
+    function summarizeResult(settings, diagnosis, verdicts, text, nodes, rootId) {
         var headers;
         var controller;
         var timer;
@@ -372,12 +372,10 @@ define([
             'Constraints:',
             text || '',
             '',
-            diagnosis.ok ? 'Result: every checked constraint holds.' : 'Result: the check failed.',
-            resultText(diagnosis)
-        ];
-        if (diagnosis.unchecked && diagnosis.unchecked.length) {
-            prompt.push('Not checked, because the first failure stopped the run: ' + diagnosis.unchecked.join(', '));
-        }
+            'Result, rule by rule:'
+        ].concat(verdicts.map(function (item) {
+            return item.name + ': ' + item.label + '. ' + item.detail;
+        }), '', 'Messages:', resultText(diagnosis));
         headers = {'Content-Type': 'application/json'};
         if (settings.apiKey) {
             headers.Authorization = 'Bearer ' + settings.apiKey;
@@ -782,7 +780,7 @@ define([
                     rootId: rootPath,
                     ok: lean.code === 0
                 });
-                function reportMessages(summary) {
+                function reportMessages() {
                     if (lean.code === 127) {
                         self.createMessage(
                             self.activeNode,
@@ -795,9 +793,8 @@ define([
                         reportInvalid(invalid);
                         return;
                     }
-                    if (summary) {
-                        self.createMessage(self.activeNode, summary, lean.code === 0 ? 'info' : 'error');
-                    } else if (lean.code === 0) {
+                    // Only what Lean found. The words of the language model are in the results, marked as such.
+                    if (lean.code === 0) {
                         self.createMessage(self.activeNode, resultText(diagnosis), 'info');
                     } else {
                         (diagnosis.failures || []).forEach(function (failure) {
@@ -815,9 +812,10 @@ define([
                         (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                             ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
                 }
-                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length
+                // No words of the language model on rules with `always`: it was seen to invent causes for "Not shown".
+                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length || (program.always || []).length
                     ? Promise.resolve('')
-                    : summarizeResult(llmSettings(self.gmeConfig), diagnosis, text, described, rootPath);
+                    : summarizeResult(llmSettings(self.gmeConfig), diagnosis, resultsOf(evidence, invalid).constraints, text, described, rootPath);
                 return summaryPromise.then(function (summary) {
                     publish(leanLog({
                         code: lean.code,
@@ -827,7 +825,7 @@ define([
                         stdout: lean.stdout,
                         stderr: lean.stderr
                     }), function () {
-                        reportMessages(summary);
+                        reportMessages();
                     }, evidence, resultsOf(evidence, invalid,
                         lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary),
                         lean.verdict);
