@@ -225,7 +225,7 @@ async function main() {
         spec = path.resolve(spec);
     }
     const plain = plainServer(spec);
-    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Core.lean']) {
+    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Coverage.lean']) {
         assert(fs.existsSync(path.join(plain, 'node_modules/webgme-lean', file)), 'The package lacks ' + file);
     }
     assert(!fs.existsSync(path.join(plain, 'node_modules/webgme-lean/node_modules/webgme')), 'A second copy of WebGME was installed');

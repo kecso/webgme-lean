@@ -201,46 +201,4 @@ export function createMCPHandler(config: MCPHandlerConfig = {}) {
   };
 }
 
-/**
- * Create a stdio-based MCP server (for CLI usage)
- */
-export function createStdioServer(config: MCPHandlerConfig = {}): void {
-  const handler = createMCPHandler(config);
-  
-  let buffer = '';
-  
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', async (chunk: string) => {
-    buffer += chunk;
-    
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      
-      try {
-        const request = JSON.parse(line) as MCPRequest;
-        if (request.id === undefined || request.id === null) continue;
-        const response = await handler.handleRequest(request);
-        process.stdout.write(JSON.stringify(response) + '\n');
-      } catch (error) {
-        const errorResponse: MCPResponse = {
-          jsonrpc: '2.0',
-          id: 0,
-          error: {
-            code: -32700,
-            message: `Parse error: ${(error as Error).message}`
-          }
-        };
-        process.stdout.write(JSON.stringify(errorResponse) + '\n');
-      }
-    }
-  });
-
-  process.stdin.on('end', () => {
-    process.exit(0);
-  });
-}
-
 export default createMCPHandler;

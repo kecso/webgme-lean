@@ -1,122 +1,23 @@
 /**
- * webgme-lean - Lean-based formal verification for WebGME domain models
- * 
- * This library provides:
- * - A domain-specific constraint language that uses concepts from your metamodel
- * - Translation of constraints to Lean 4 for formal verification
- * - WebGME plugin for integrated verification
- * 
- * @example
+ * webgme-lean from Node, without WebGME: the parser of the constraint language, the generator of Lean types, and the
+ * drafting tools. Checking a model is done by the CheckWithLean plugin.
+ *
  * ```typescript
- * import { generateDomainDSL, translateConstraintSet, parseConstraint } from 'webgme-lean';
- * 
- * // Generate DSL from metamodel
- * const dsl = generateDomainDSL(metamodel);
- * 
- * // Parse and translate constraints
- * const expr = parseConstraint('forall s in State: s.name != ""');
- * const leanCode = translateConstraintSet(constraintSet, dsl);
+ * import { generateDomainDSL, generateLeanTypes, parseConstraint } from 'webgme-lean';
+ *
+ * const lean = generateLeanTypes(generateDomainDSL(metamodel));
+ * const rule = parseConstraint('forall s in State: s.name != ""');
  * ```
  */
 
 export * from './common/types';
 
-export { 
-  generateDomainDSL, 
-  generateLeanTypes, 
-  generateDSLDocumentation,
-  DomainDSL,
-  TypeDefinition 
-} from './generator/dsl-generator';
+export { generateDomainDSL, generateLeanTypes, DomainDSL, TypeDefinition } from './generator/dsl-generator';
 
-export { 
-  translateConstraintSet, 
-  translateConstraint,
-  translateExpression,
-  generateLeanModule,
-  generateModelVerification 
-} from './translator/lean-translator';
+export { parseConstraint } from './dsl/parser';
 
-export { 
-  parseConstraint,
-  parser as constraintParser,
-  ConstraintVisitor 
-} from './dsl/parser';
+export { NLConstraintTranslator, TranslationConfig, TranslationResult, LLMProvider } from './nl/nl-translator';
+export { ConstraintExplainer, ExplanationConfig, ExplanationResult } from './nl/constraint-explainer';
 
-export { 
-  defaultLexer, 
-  createDomainLexer, 
-  allTokens 
-} from './dsl/lexer';
-
-export { 
-  VerificationPlugin,
-  PluginConfig 
-} from './plugins/VerificationPlugin';
-
-export {
-  ConstraintLanguageServer,
-  Diagnostic,
-  CompletionItem,
-  HoverInfo
-} from './lsp/constraint-language-server';
-
-export {
-  registerConstraintLanguage,
-  createCompletionProvider,
-  createHoverProvider,
-  LANGUAGE_ID,
-  monarchLanguage,
-  languageConfiguration,
-  darkTheme,
-  lightTheme
-} from './visualizers/monaco-config';
-
-export {
-  ConstraintEditor,
-  ConstraintEditorWidget,
-  ConstraintEditorControl
-} from './visualizers/ConstraintEditor';
-
-// NL Translation module
-export {
-  NLConstraintTranslator,
-  TranslationConfig,
-  TranslationResult,
-  LLMProvider
-} from './nl/nl-translator';
-
-export {
-  ConstraintExplainer,
-  ExplanationConfig,
-  ExplanationResult
-} from './nl/constraint-explainer';
-
-export {
-  createDomainContext
-} from './nl/domain-context';
-
-// MCP Server for gmebot integration
-export {
-  ConstraintMCPServer,
-  MCPServerConfig,
-  MCPTool,
-  MCPToolCall,
-  MCPToolResult
-} from './mcp/constraint-mcp-server';
-
-export {
-  createMCPHandler,
-  createStdioServer,
-  MCPHandlerConfig,
-  MCPRequest,
-  MCPResponse
-} from './mcp/mcp-handler';
-
-// WebGME Router
-export {
-  ConstraintRouter,
-  createConstraintRouter,
-  RouterConfig,
-  RouterContext
-} from './router/constraint-router';
+export { ConstraintMCPServer, MCPServerConfig, MCPTool, MCPToolCall, MCPToolResult } from './mcp/constraint-mcp-server';
+export { createMCPHandler, MCPHandlerConfig, MCPRequest, MCPResponse } from './mcp/mcp-handler';

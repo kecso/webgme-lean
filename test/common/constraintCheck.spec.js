@@ -73,4 +73,13 @@ describe('constraintCheck', function () {
         assert.strictEqual(report.messages[0].severity, 'error');
         assert.ok(report.messages[0].message);
     });
+
+    it('names the forms that the Lean check does not accept yet', function () {
+        var checked = check.checkText('constraintset C for State\ndefine f(x) = true\nconstraint A [error]\n' +
+            'forall s in State: isEmpty(pointingTo(s, Transition, "src")) and count(s.siblings) == 0');
+        assert.strictEqual(checked.ok, false);
+        assert.deepStrictEqual(checked.messages.map(function (item) { return item.message; }).sort(), [
+            'The Lean check does not accept define yet.', 'The Lean check does not accept pointingTo yet.',
+            'The Lean check does not accept siblings yet.']);
+    });
 });

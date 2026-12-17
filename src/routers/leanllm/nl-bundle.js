@@ -81,9 +81,6 @@ function generateSyntaxReference() {
 \`\`\`
 constraintset <Name> for <RootType>
 
-// Optional helper functions
-define <funcName>(<params>) = <expression>
-
 constraint <ConstraintName> [severity]
 // Comment describing the constraint
 <expression>
@@ -481,25 +478,16 @@ var require_leanFix = __commonJS({
         function generateDomainDSL2(metamodel) {
           const keywords = [];
           const typeDefinitions = [];
-          const validationRules = [];
-          const leanImports = [
-            "WebGMELean.Core",
-            "WebGMELean.Tactics"
-          ];
           for (const node of metamodel.nodes) {
             keywords.push(node.name);
             const typeDef = generateTypeDefinition2(node);
             typeDefinitions.push(typeDef);
-            const rules = generateValidationRules2(node);
-            validationRules.push(...rules);
           }
           return {
             name: metamodel.name,
             mainType: metamodel.rootType,
             keywords,
-            typeDefinitions,
-            validationRules,
-            leanImports
+            typeDefinitions
           };
         }
         function mapAttributeType2(attrType2) {
@@ -550,46 +538,6 @@ var require_leanFix = __commonJS({
               max: cont.max
             }))
           };
-        }
-        function generateValidationRules2(node) {
-          const rules = [];
-          for (const ptr of node.pointers) {
-            if (ptr.min > 0) {
-              rules.push({
-                description: `${node.name}.${ptr.name} must be set`,
-                leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" \u2192 Connectivity.hasPointer n "${ptr.name}"`
-              });
-            }
-            if (ptr.targetTypes.length > 0) {
-              const typeCheck = ptr.targetTypes.map((t) => `target.metaType == "${t}"`).join(" \u2228 ");
-              rules.push({
-                description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(" or ")}`,
-                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          match n.getPointer "${ptr.name}" with
-          | none => true
-          | some targetId => match m.getNode targetId with
-            | none => false
-            | some target => ${typeCheck}`
-              });
-            }
-          }
-          for (const cont of node.containments) {
-            if (cont.min > 0) {
-              rules.push({
-                description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
-                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2265 ${cont.min}`
-              });
-            }
-            if (cont.max !== null) {
-              rules.push({
-                description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
-                leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2264 ${cont.max}`
-              });
-            }
-          }
-          return rules;
         }
         var leanIdent = leanAtom2;
         function memberIdent(owner, member) {
@@ -1552,16 +1500,42 @@ var require_constraintCheck = __commonJS({
     function parseText(text) {
       return new Parser2(tokenize(String(text || ""))).parseDocument();
     }
+    var NOT_IN_LEAN = { reachableVia: true, reachableBy: true, connected: true, pointingTo: true, all: true, any: true, siblings: true };
+    function notInLean(name) {
+      return "The Lean check does not accept " + name + " yet.";
+    }
     function checkText2(text) {
+      var parsed;
+      var found = {};
+      function walk(part) {
+        if (!part || typeof part !== "object") {
+          return;
+        }
+        if ((part.k === "call" || part.k === "attr") && NOT_IN_LEAN[part.name] && (part.k === "call" || part.name === "siblings")) {
+          found[part.name] = true;
+        }
+        Object.keys(part).forEach(function(key) {
+          walk(part[key]);
+        });
+      }
       try {
-        parseText(text);
+        parsed = parseText(text);
       } catch (err) {
         return {
           ok: false,
           messages: [{ severity: "error", message: err.message || String(err) }]
         };
       }
-      return { ok: true, messages: [] };
+      if (parsed.defines.length) {
+        found.define = true;
+      }
+      walk(parsed.constraints);
+      return {
+        ok: !Object.keys(found).length,
+        messages: Object.keys(found).map(function(name) {
+          return { severity: "error", message: notInLean(name) };
+        })
+      };
     }
     var api = {
       DEFAULT_SCOPE,
@@ -1571,7 +1545,9 @@ var require_constraintCheck = __commonJS({
       readStored,
       writeStored,
       parseText,
-      checkText: checkText2
+      checkText: checkText2,
+      NOT_IN_LEAN,
+      notInLean
     };
     if (typeof module2 === "object" && module2 && module2.exports) {
       leanFix = require_leanFix();
@@ -9692,25 +9668,16 @@ init_domain_context();
 function generateDomainDSL(metamodel) {
   const keywords = [];
   const typeDefinitions = [];
-  const validationRules = [];
-  const leanImports = [
-    "WebGMELean.Core",
-    "WebGMELean.Tactics"
-  ];
   for (const node of metamodel.nodes) {
     keywords.push(node.name);
     const typeDef = generateTypeDefinition(node);
     typeDefinitions.push(typeDef);
-    const rules = generateValidationRules(node);
-    validationRules.push(...rules);
   }
   return {
     name: metamodel.name,
     mainType: metamodel.rootType,
     keywords,
-    typeDefinitions,
-    validationRules,
-    leanImports
+    typeDefinitions
   };
 }
 function mapAttributeType(attrType2) {
@@ -9761,46 +9728,6 @@ function generateTypeDefinition(node) {
       max: cont.max
     }))
   };
-}
-function generateValidationRules(node) {
-  const rules = [];
-  for (const ptr of node.pointers) {
-    if (ptr.min > 0) {
-      rules.push({
-        description: `${node.name}.${ptr.name} must be set`,
-        leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" \u2192 Connectivity.hasPointer n "${ptr.name}"`
-      });
-    }
-    if (ptr.targetTypes.length > 0) {
-      const typeCheck = ptr.targetTypes.map((t) => `target.metaType == "${t}"`).join(" \u2228 ");
-      rules.push({
-        description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(" or ")}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          match n.getPointer "${ptr.name}" with
-          | none => true
-          | some targetId => match m.getNode targetId with
-            | none => false
-            | some target => ${typeCheck}`
-      });
-    }
-  }
-  for (const cont of node.containments) {
-    if (cont.min > 0) {
-      rules.push({
-        description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2265 ${cont.min}`
-      });
-    }
-    if (cont.max !== null) {
-      rules.push({
-        description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2264 ${cont.max}`
-      });
-    }
-  }
-  return rules;
 }
 
 // src/mcp/constraint-mcp-server.ts
@@ -10201,7 +10128,7 @@ var ConstraintMCPServer = class {
       return {
         content: [{
           type: "text",
-          text: "No domain configured yet.\n\n" + (init_domain_context(), __toCommonJS(domain_context_exports)).generateCompactContext({ keywords: [], typeDefinitions: [], validationRules: [], leanImports: [] })
+          text: "No domain configured yet.\n\n" + (init_domain_context(), __toCommonJS(domain_context_exports)).generateCompactContext({ keywords: [], typeDefinitions: [] })
         }]
       };
     }
@@ -10407,16 +10334,12 @@ function vocabularyToDSL(rootType, types) {
     keywords: typeDefinitions.map(function(type) {
       return type.name;
     }),
-    typeDefinitions,
-    validationRules: [],
-    leanImports: []
+    typeDefinitions
   };
 }
 var bareDSL = {
   keywords: [],
-  typeDefinitions: [],
-  validationRules: [],
-  leanImports: []
+  typeDefinitions: []
 };
 function explainText(constraint) {
   const explainer = new ConstraintExplainer({

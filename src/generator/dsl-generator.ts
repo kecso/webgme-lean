@@ -16,8 +16,6 @@ export interface DomainDSL {
   mainType?: string;
   keywords: string[];
   typeDefinitions: TypeDefinition[];
-  validationRules: ValidationRule[];
-  leanImports: string[];
 }
 
 export interface TypeDefinition {
@@ -58,40 +56,25 @@ export interface ContainmentDef {
   max: number | null;
 }
 
-export interface ValidationRule {
-  description: string;
-  leanPredicate: string;
-}
-
 /**
  * Generate a domain-specific DSL from a metamodel
  */
 export function generateDomainDSL(metamodel: Metamodel): DomainDSL {
   const keywords: string[] = [];
   const typeDefinitions: TypeDefinition[] = [];
-  const validationRules: ValidationRule[] = [];
-  const leanImports: string[] = [
-    'WebGMELean.Core',
-    'WebGMELean.Tactics'
-  ];
 
   for (const node of metamodel.nodes) {
     keywords.push(node.name);
     
     const typeDef = generateTypeDefinition(node);
     typeDefinitions.push(typeDef);
-    
-    const rules = generateValidationRules(node);
-    validationRules.push(...rules);
   }
 
   return {
     name: metamodel.name,
     mainType: metamodel.rootType,
     keywords,
-    typeDefinitions,
-    validationRules,
-    leanImports
+    typeDefinitions
   };
 }
 
@@ -144,52 +127,6 @@ function generateTypeDefinition(node: MetaNode): TypeDefinition {
       max: cont.max
     }))
   };
-}
-
-function generateValidationRules(node: MetaNode): ValidationRule[] {
-  const rules: ValidationRule[] = [];
-  
-  for (const ptr of node.pointers) {
-    if (ptr.min > 0) {
-      rules.push({
-        description: `${node.name}.${ptr.name} must be set`,
-        leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" → Connectivity.hasPointer n "${ptr.name}"`
-      });
-    }
-    
-    if (ptr.targetTypes.length > 0) {
-      const typeCheck = ptr.targetTypes.map(t => `target.metaType == "${t}"`).join(' ∨ ');
-      rules.push({
-        description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(' or ')}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" → 
-          match n.getPointer "${ptr.name}" with
-          | none => true
-          | some targetId => match m.getNode targetId with
-            | none => false
-            | some target => ${typeCheck}`
-      });
-    }
-  }
-  
-  for (const cont of node.containments) {
-    if (cont.min > 0) {
-      rules.push({
-        description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" → 
-          Connectivity.countChildrenOfType m n "${cont.childType}" ≥ ${cont.min}`
-      });
-    }
-    
-    if (cont.max !== null) {
-      rules.push({
-        description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
-        leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" → 
-          Connectivity.countChildrenOfType m n "${cont.childType}" ≤ ${cont.max}`
-      });
-    }
-  }
-  
-  return rules;
 }
 
 // Names follow docs/naming.md; lean-names.ts is the implementation.
@@ -807,96 +744,5 @@ export function generateLeanTypes(dsl: DomainDSL): string {
   }
 
   emitMetaRules();
-  return lines.join('\n');
-}
-
-/**
- * Generate DSL grammar extension documentation
- */
-export function generateDSLDocumentation(dsl: DomainDSL): string {
-  const lines: string[] = [];
-  
-  lines.push('# Domain-Specific Constraint Language');
-  lines.push('');
-  lines.push('This document describes the constraint language for this domain.');
-  lines.push('');
-  lines.push('## Types');
-  lines.push('');
-  
-  for (const typeDef of dsl.typeDefinitions) {
-    lines.push(`### ${typeDef.name}`);
-    lines.push('');
-    
-    if (typeDef.baseType) {
-      lines.push(`Extends: ${typeDef.baseType}`);
-      lines.push('');
-    }
-    
-    if (typeDef.attributes.length > 0) {
-      lines.push('**Attributes:**');
-      for (const attr of typeDef.attributes) {
-        lines.push(`- \`${attr.name}\`: ${attr.type}`);
-      }
-      lines.push('');
-    }
-    
-    if (typeDef.pointers.length > 0) {
-      lines.push('**Pointers:**');
-      for (const ptr of typeDef.pointers) {
-        const optStr = ptr.optional ? ' (optional)' : '';
-        lines.push(`- \`${ptr.name}\` → ${ptr.targetTypes.join(' | ')}${optStr}`);
-      }
-      lines.push('');
-    }
-    
-    if (typeDef.sets.length > 0) {
-      lines.push('**Sets:**');
-      for (const set of typeDef.sets) {
-        lines.push(`- \`${set.name}\`: ${set.memberTypes.join(' | ')}`);
-      }
-      lines.push('');
-    }
-    
-    if (typeDef.containments.length > 0) {
-      lines.push('**Containments:**');
-      for (const cont of typeDef.containments) {
-        const cardStr = cont.max === null 
-          ? `${cont.min}..*` 
-          : `${cont.min}..${cont.max}`;
-        lines.push(`- ${cont.childType} [${cardStr}]`);
-      }
-      lines.push('');
-    }
-  }
-  
-  lines.push('## Constraint Syntax');
-  lines.push('');
-  lines.push('### Quantifiers');
-  lines.push('```');
-  lines.push('forall <var> in <Type> [where <condition>]: <body>');
-  lines.push('exists <var> in <Type> [where <condition>]: <body>');
-  lines.push('```');
-  lines.push('');
-  lines.push('### Operators');
-  lines.push('- Logical: `and`, `or`, `not`, `implies`');
-  lines.push('- Comparison: `==`, `!=`, `<`, `<=`, `>`, `>=`');
-  lines.push('- Membership: `in`');
-  lines.push('');
-  lines.push('### Functions');
-  lines.push('- `count(collection)`: Count elements');
-  lines.push('- `isEmpty(collection)`: Check if empty');
-  lines.push('- `all(collection, predicate)`: All satisfy predicate');
-  lines.push('- `any(collection, predicate)`: Some satisfy predicate');
-  lines.push('- `unique(collection, attribute)`: Attribute values are unique');
-  lines.push('');
-  lines.push('### Navigation');
-  lines.push('- `node.attribute`: Access attribute');
-  lines.push('- `node.pointer`: Follow pointer');
-  lines.push('- `node.setName`: Access set members');
-  lines.push('- `node.children`: Get children');
-  lines.push('- `node.parent`: Get parent');
-  lines.push('- `node.siblings`: Get siblings');
-  lines.push('');
-  
   return lines.join('\n');
 }

@@ -1,10 +1,10 @@
 # Lean encoding of a WebGME metamodel
 
-The ConstraintManager writes a Lean namespace from the open project's META. That text is the program. This page is where the encoding rules live.
+CheckWithLean writes the open project's META, the rules and the chosen model as Lean code. This page says how.
 
 Names (concepts, members, generated declarations) follow [naming.md](naming.md): a concept is named by its key, and anything that is not a plain Lean identifier is written in `«…»`.
 
-The namespace is the project name. Constraints are propositions about the main type, the concept the metamodel treats as the model (for the statechart example, `StateChart`); see [Constraints](#constraints).
+The namespace is the project name. Rules are propositions about the scope, the concept after `for` (for the statechart example, `StateChart`); see [Constraints](#constraints).
 
 ## Concepts
 
@@ -34,7 +34,8 @@ A field holds `some target` only when the target is inside the checked model: a 
 
 - **`x->p != null`** in a constraint asks whether the pointer is set at all, so it is also read from `_pointers`. Through a second pointer (`x->p->q != null`), only targets inside the model are known, so the `Option` itself is tested.
 
-Reading through a pointer, `x->p.attr`, maps over the `Option` (`x.p.map fun _t => _t.attr`). A comparison with a plain value wraps that value in `some`, so `x->p.attr == "T"` is false when the target is unset or outside the model, and `!=` is true. Ordering (`<`, `<=`) through a pointer is refused.
+Reading through a pointer, `x->p.attr`, maps over the `Option` (`x.p.map fun _t => _t.attr`). A comparison with a plain value wraps that value in `some`, so `x->p.attr == "T"` is false when the target is unset or outside the model, and `!=` is true. Ordering (`<`, `<=`) through a pointer is refused. So is reading through a pointer that has
+several target types or holds an `_NodeId`, because there is no value of one concept to read from.
 
 A set is a `List` of its member type.
 
@@ -284,10 +285,6 @@ Lean accepts the whole file without an error, so one file holds every verdict, t
 stops for another reason, such as its recursion limit. Only the second means that the model breaks
 the constraint. The third is reported as "Lean could not settle …", and is never recorded as a
 verdict.
-
-## Where to write constraints
-
-Definitions that come from the metamodel are fixed. Definitions you add go in the highlighted area, after those definitions and before `end Namespace`.
 
 ## Changing the version of Lean
 

@@ -47,9 +47,7 @@ const sampleDomainDSL: DomainDSL = {
       sets: [],
       containments: []
     }
-  ],
-  validationRules: [],
-  leanImports: ['WebGMELean.Core']
+  ]
 };
 
 describe('NLConstraintTranslator', () => {
@@ -278,9 +276,7 @@ describe('normalizeGeneratedConstraint', () => {
 describe('translate repair', () => {
   const domain: DomainDSL = {
     keywords: ['InitState', 'Transition', 'State'],
-    typeDefinitions: [],
-    validationRules: [],
-    leanImports: []
+    typeDefinitions: []
   };
 
   it('accepts a generated constraint whose variable starts with in', () => {

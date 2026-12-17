@@ -12,18 +12,6 @@
 }(this, function (constraintCheck, leanFix) {
     'use strict';
 
-    var UNSUPPORTED = {
-        reachableVia: true,
-        reachableBy: true,
-        connected: true,
-        pointingTo: true,
-        parent: true,
-        children: true,
-        siblings: true,
-        all: true,
-        any: true
-    };
-
     // Names follow docs/naming.md: the same functions generate the types this file refers to.
     function leanIdent(name) {
         return leanFix.leanAtom(String(name));
@@ -257,7 +245,7 @@
             }
             if (host) {
                 parts.push('(((_Contained.children (child := ' + leanIdent(host) + ') ' + modelName +
-                    ').filter fun n => n._type == .' + ctorIdent(typeName) + '))');
+                    ').filter fun (n : ' + leanIdent(host) + ') => n._type == .' + ctorIdent(typeName) + '))');
             }
         }
         if (!parts.length) {
@@ -624,6 +612,32 @@
         }
     }
 
+    /**
+     * Something is read through a pointer, as in x->p.name. That needs the target as a value of one concept. A pointer to several
+     * concepts, or one that can lead back to its own concept, holds no such value.
+     */
+    function assertPlainPointer(expr, env, types) {
+        var pointer = expr.expr;
+        var bound = pointer && pointer.k === 'ptr' && pointer.expr.k === 'name' ? boundVar(env, pointer.expr.name) : null;
+        var targets = [];
+        var owner;
+        if (!bound) {
+            return;
+        }
+        inherited(types, bound.typeName, 'pointers').forEach(function (item) {
+            if (item.name === pointer.name) {
+                targets = item.targetTypes || [];
+            }
+        });
+        owner = declaringType(types, bound.typeName, 'pointers', pointer.name);
+        if (targets.length > 1 || (targets.length && holdsIds(types, owner, targets))) {
+            throw new Error('Nothing can be read through the pointer ' + pointer.name + ' of ' + bound.typeName + ' yet, because it ' +
+                (targets.length > 1 ? 'can point to several concepts' : 'can lead back to ' + owner) +
+                '. Compare the target with an element instead, as in: exists t in descendants(' + targets[0] + '): ' +
+                pointer.expr.name + '->' + pointer.name + ' == t and ...');
+        }
+    }
+
     function translateExpr(expr, env, types, scopeType) {
         var left;
         var right;
@@ -666,6 +680,10 @@
             if (expr.name === 'children') {
                 return '(' + fcoView(expr.expr, env, types, scopeType) + ')._containment';
             }
+            if (expr.name === 'siblings') {
+                throw new Error(constraintCheck.notInLean('siblings'));
+            }
+            assertPlainPointer(expr, env, types);
             assertMember(expr.expr, 'attributes', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
@@ -674,6 +692,7 @@
             return '(' + translateExpr(expr.expr, env, types, scopeType) + ').' + leanIdent(expr.name);
         }
         if (expr.k === 'ptr') {
+            assertPlainPointer(expr, env, types);
             assertMember(expr.expr, 'pointers', expr.name, env, types);
             if (optionValued(expr.expr)) {
                 return '((' + translateExpr(expr.expr, env, types, scopeType) + ').bind fun _t => _t.' +
@@ -685,6 +704,7 @@
             if (!expr.index || expr.index.k !== 'str') {
                 throw new Error('A set access needs a set name.');
             }
+            assertPlainPointer(expr, env, types);
             assertMember(expr.expr, 'sets', expr.index.v, env, types);
             if (optionValued(expr.expr)) {
                 return '(((' + translateExpr(expr.expr, env, types, scopeType) + ').map fun _t => _t.' +
@@ -693,8 +713,11 @@
             return '(' + translateExpr(expr.expr, env, types, scopeType) + ').' + leanIdent(expr.index.v);
         }
         if (expr.k === 'call') {
-            if (UNSUPPORTED[expr.name] || expr.name === 'parent' || expr.name === 'children' || expr.name === 'siblings') {
-                throw new Error('Lean check does not encode "' + expr.name + '" yet.');
+            if (constraintCheck.NOT_IN_LEAN[expr.name]) {
+                throw new Error(constraintCheck.notInLean(expr.name));
+            }
+            if (expr.name === 'parent' || expr.name === 'children') {
+                throw new Error('Write x.' + expr.name + ' instead of ' + expr.name + '(x).');
             }
             if (expr.name === 'descendants') {
                 return descendantsCollection(descendantsArg(expr), env.model, descendantsBelow(expr), env, scopeType);
@@ -846,6 +869,9 @@
     function attributeType(expr, env, types) {
         var bound;
         var found = null;
+        if (optionValued(expr.expr)) {
+            return null;        // An Option: there may be no target.
+        }
         if (expr.name === 'name') {
             return 'String';
         }
@@ -993,6 +1019,7 @@
         var body;
         var list;
         var attr;
+        var element;
         if (expr.k === 'bin' && expr.op === 'and') {
             return offenders(expr.left, env, types, scopeType)
                 .concat(offenders(expr.right, env, types, scopeType));
@@ -1004,23 +1031,25 @@
             }
             next = {model: env.model, vars: Object.create(env.vars)};
             next.vars[expr.variable] = {lean: leanIdent(expr.variable), typeName: domain.elementType};
+            // With its type: without it Lean cannot tell what x.parent is, and the elements would go unnamed.
+            element = '(' + leanIdent(expr.variable) + ' : ' + leanIdent(domain.elementType) + ')';
             if (expr.body.k === 'quant' && expr.body.q === 'forall') {
                 // Name the inner elements, which are what fails.
-                list = expr.condition ? '(' + domain.list + '.filter fun ' + leanIdent(expr.variable) + ' => decide ' +
+                list = expr.condition ? '(' + domain.list + '.filter fun ' + element + ' => decide ' +
                     wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : domain.list;
                 return offenders(expr.body, next, types, scopeType).map(function (ids) {
-                    return '(' + list + '.flatMap fun ' + leanIdent(expr.variable) + ' => ' + ids + ')';
+                    return '(' + list + '.flatMap fun ' + element + ' => ' + ids + ')';
                 });
             }
             body = translateProp(expr.body, next, types, scopeType);
             if (expr.condition) {
                 body = '(' + translateProp(expr.condition, next, types, scopeType) + ' → ' + body + ')';
             }
-            list = '((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => !decide ' +
+            list = '((' + domain.list + ').filter fun ' + element + ' => !decide ' +
                 wrapped(body) + ')';
             if (expr.body.k === 'call' && expr.body.name === 'supported') {
                 // All of them, not only those without support: `faults` finds the support of all at once.
-                list = expr.condition ? '((' + domain.list + ').filter fun ' + leanIdent(expr.variable) + ' => decide ' +
+                list = expr.condition ? '((' + domain.list + ').filter fun ' + element + ' => decide ' +
                     wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : '(' + domain.list + ')';
                 // Name where the support breaks off, not every claim above that place.
                 return ['((' + supportName(supportArgs(expr.body)) + ' checkedModel).faults (_Numbered.missing ' +
@@ -2086,7 +2115,7 @@
             return fail(err.message || String(err));
         }
         if (parsed.defines && parsed.defines.length) {
-            return fail('Lean check does not encode define yet.');
+            return fail(constraintCheck.notInLean('define'));
         }
         try {
             var nodesById = {};

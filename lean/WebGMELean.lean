@@ -1,2 +1,4 @@
-import WebGMELean.Core
-import WebGMELean.Tactics
+import WebGMELean.Coverage
+import WebGMELean.Argument
+import WebGMELean.Always
+import WebGMELean.Network

@@ -1,1005 +1,267 @@
-# Writing Domain Constraints: A Complete Tutorial
+# Writing rules: a tutorial
 
-This tutorial teaches you how to write formal constraints for your WebGME domain models using the webgme-lean constraint language. We'll use a **Statechart** domain as our running example.
+Every rule here is about **SignalFlowSystem**, a sample that comes with WebGME, so you can try it: create a project from that seed, open
+**FM Receiver**, choose the *ConstraintManager* tab and the scope **Compound**, paste a rule, and press the play button
+([the steps in detail](../README.md#try-it)). The comment `// Result:` says what the check finds on FM Receiver. A test runs all of them.
 
-> **Not everything here can be checked with Lean yet.** A rule that uses `define`, `pointingTo`, `reachableVia`, `reachableBy`,
-> `connected`, `all`, `any` or `.siblings` is reported as "Not a valid rule".
+1. [The sample](#the-sample)
+2. [A first rule](#a-first-rule)
+3. [The scope](#the-scope)
+4. [Every, some, exactly one](#every-some-exactly-one)
+5. [Reading an element](#reading-an-element)
+6. [Combining conditions](#combining-conditions)
+7. [Counting and uniqueness](#counting-and-uniqueness)
+8. [Following connections](#following-connections)
+9. [Common patterns](#common-patterns)
+10. [When a rule does not work](#when-a-rule-does-not-work)
+11. [Reference](#reference)
 
-## Table of Contents
+## The sample
 
-1. [Getting Started](#getting-started)
-2. [Constraint Structure](#constraint-structure)
-3. [Quantifiers: forall and exists](#quantifiers-forall-and-exists)
-4. [Logical Operators](#logical-operators)
-5. [Comparison Operators](#comparison-operators)
-6. [Navigation: Accessing Properties](#navigation-accessing-properties)
-7. [Built-in Functions](#built-in-functions)
-8. [Common Patterns](#common-patterns)
-9. [Complete Reference](#complete-reference)
+FM Receiver is a radio: blocks that pass signals to each other. These are the concepts of its language, as the *Meta* tab shows them:
 
----
+| Concept | What it is | Holds |
+| --- | --- | --- |
+| `Compound` | a block made of other blocks | attribute `name`, pointer `assign` to the hardware |
+| `Primitive` | a block that is not divided further | attribute `function`, pointer `assign` |
+| `Processing` | either of the two; `Compound` and `Primitive` are kinds of it | |
+| `Input`, `Output` | where signals enter and leave a block; both are kinds of `Port` | |
+| `Flow` | a connection between two ports | pointers `src` and `dst` |
+| `Parameter` | a setting of a block | attributes `DataType`, `InitValue`, `Size` |
 
-## Getting Started
+Every element also has a `name`. In your own project, use the names of your own concepts. The editor completes them.
 
-### The Statechart Domain
+## A first rule
 
-Our example domain models state machines with:
+```constraints
+constraintset Tutorial for Compound
 
-| Type | Attributes | Pointers |
-|------|------------|----------|
-| **StateMachine** | `name` | `initialState` → State |
-| **State** | `name`, `isInitial`, `isFinal` | — |
-| **Transition** | `event`, `guard` | `source` → State, `target` → State |
-
-### Your First Constraint
-
-```
-constraintset StatechartConstraints for StateMachine
-
-constraint AllStatesHaveNames [error]
-// Every state must have a non-empty name
-forall s in State: s.name != ""
-```
-
-This constraint says: "For every State `s` in the model, the `name` attribute must not be empty."
-
----
-
-## Constraint Structure
-
-Every constraint file follows this structure:
-
-```
-constraintset <Name> for <ModelRootType>
-
-constraint <ConstraintName> [severity]
-// Optional description comment
-<expression>
+constraint ParametersTyped [error]
+// Every parameter says what type of data it holds.
+// Result: Holds
+forall p in descendants(Parameter): p.DataType != ""
 ```
 
-### Understanding Scope: The `for` Clause
+- `constraintset Tutorial for Compound` names the set and its scope. It is the first line, once, above all rules.
+- `constraint ParametersTyped [error]` names the rule. The word in brackets is `error`, `warning` or `info`. It is for the reader:
+  the check treats all three the same.
+- A comment starts with `//`.
+- The rule itself reads: for every `Parameter` `p` at any depth, the attribute `DataType` of `p` is not empty.
 
-The `for <ModelRootType>` clause is crucial—it defines what constitutes a **model instance**.
+## The scope
 
-**The Problem:** A WebGME project might contain:
-- The language definition (metamodel)
-- Multiple model instances (e.g., `TrafficLightStatechart`, `ElevatorStatechart`)
+`for Compound` says that the rules are about **one** `Compound` and what is in it. When you run the check you choose which one. A
+project can have many, and each is checked by itself.
 
-When you write `forall s in State`, which States do you mean?
+A concept name stands for elements in that scope:
 
-**The Solution:** The `for` clause scopes all type references:
+| Written | Means |
+| --- | --- |
+| `Primitive` | the primitives **directly** in the chosen block |
+| `descendants(Primitive)` | the primitives at any depth |
+| `descendants(Primitive, b)` | the primitives below the element `b` |
 
-```
-constraintset StatechartConstraints for StateMachine
-```
+The difference matters. FM Receiver has primitives of its own, and others inside its sub-blocks:
 
-This means:
-1. Find all `StateMachine` instances in the project
-2. For each `StateMachine`, evaluate constraints where `State` means "States within THIS StateMachine"
-3. Report violations per model instance
+```constraints
+constraint AtMostSix [error]
+// Result: Holds
+count(Primitive) <= 6
 
-**Example:**
-```
-Project
-├── TrafficLightStatechart (StateMachine)
-│   ├── Red (State)
-│   ├── Yellow (State)
-│   └── Green (State)
-└── ElevatorStatechart (StateMachine)
-    ├── Idle (State)
-    ├── MovingUp (State)
-    └── MovingDown (State)
+constraint AtMostSixAnywhere [error]
+// Result: Broken
+count(descendants(Primitive)) <= 6
 ```
 
-With constraints scoped `for StateMachine`:
-- `forall s in State` in `TrafficLightStatechart` → checks Red, Yellow, Green
-- `forall s in State` in `ElevatorStatechart` → checks Idle, MovingUp, MovingDown
+A kind counts as what it is a kind of: `descendants(Port)` has all inputs and outputs.
 
-Each model instance is verified independently!
+## Every, some, exactly one
 
-### Severity Levels
+| Form | Is true when |
+| --- | --- |
+| `forall x in T: rule` | `rule` is true for every `x`, also when there is none |
+| `exists x in T: rule` | it is true for at least one |
+| `one x in T: rule` | it is true for exactly one |
 
-| Severity | When to Use |
-|----------|-------------|
-| `[error]` | Critical violations that make the model invalid |
-| `[warning]` | Best practice violations, model still valid |
-| `[info]` | Informational checks, suggestions |
+Each may have a filter before the colon, `where`, and they can be nested:
 
-**Example:**
-```
-constraint MustHaveInitialState [error]
-// Critical: every state machine needs a starting point
-exists s in State: s.isInitial == true
+```constraints
+constraint HasSpeakers [error]
+// Result: Holds
+exists p in Primitive: p.name == "Speakers"
 
-constraint AvoidDeadStates [warning]
-// Best practice: states should be reachable
-forall s in State: !isEmpty(s.incomingTransitions) or s.isInitial == true
-```
+constraint OneMixer [error]
+// Result: Holds
+one c in Compound: c.name == "Mixer"
 
----
+constraint InputsFed [error]
+// Every input gets a signal.
+// Result: Broken at 1 element
+forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 
-## Quantifiers: forall and exists
+constraint SizesPositive [error]
+// Result: Holds
+forall p in descendants(Parameter) where p.Size != 0: p.Size > 0
 
-The language provides two quantifiers for making statements about collections of nodes.
-
-### Universal Quantifier: `forall`
-
-**Syntax:** `forall <variable> in <Type> [where <condition>]: <body>`
-
-States that something must be true for **every** element.
-
-```
-// Every state has a name
-forall s in State: s.name != ""
-
-// Every non-final state has at least one outgoing transition
-forall s in State where s.isFinal == false:
-  !isEmpty(s.outgoingTransitions)
+constraint BlocksHaveOutputs [error]
+// The speakers and the display have none.
+// Result: Broken at 2 elements
+forall b in Processing: exists o in descendants(Output, b): true
 ```
 
-### Existential Quantifier: `exists`
+When a `forall` is broken, the check names the elements for which it fails. For `exists` there is no single element to name.
 
-**Syntax:** `exists <variable> in <Type> [where <condition>]: <body>`
+## Reading an element
 
-States that something must be true for **at least one** element.
+| Written | Means |
+| --- | --- |
+| `x.name` | an attribute |
+| `x->dst` | the element a pointer leads to |
+| `x[set]` | the members of a set |
+| `x.parent` | the element that `x` is in |
+| `x.children` | the elements in `x`, for `count` and `isEmpty` |
 
-```
-// There exists an initial state
-exists s in State: s.isInitial == true
+Three signs are needed because an attribute, a pointer and a set may have the same name.
 
-// There exists a final state (if we require one)
-exists s in State: s.isFinal == true
+```constraints
+constraint FunctionsNamed [warning]
+// Result: Broken at 8 elements
+forall p in descendants(Primitive): p.function != ""
 
-// There exists a state that is reachable from initial
-exists target in State:
-  exists initial in State where initial.isInitial == true:
-    reachable(initial, target)
-```
+constraint FlowsConnected [error]
+// Both ends of every flow are set.
+// Result: Holds
+forall f in descendants(Flow): f->src != null and f->dst != null
 
-### The `where` Clause (Filtering)
+constraint NotIntoItself [error]
+// Result: Holds
+forall f in descendants(Flow): f->src != f->dst
 
-Both quantifiers support an optional `where` clause to filter which elements are considered:
+constraint NothingFromSpeakers [error]
+// Result: Holds
+forall f in descendants(Flow): f->src.name != "Speakers"
 
-```
-// All initial states are not final
-forall s in State where s.isInitial == true:
-  s.isFinal == false
-
-// There exists a non-initial state with no incoming transitions (orphan)
-exists s in State where s.isInitial == false:
-  isEmpty(s.incomingTransitions)
-```
-
-### Combining Quantifiers
-
-You can nest quantifiers to express complex relationships:
-
-```
-// No two states share the same name (uniqueness)
-forall s1 in State:
-  forall s2 in State where s1.name == s2.name:
-    s1 == s2
-
-// Every state is reachable from some initial state
-forall target in State:
-  exists initial in State where initial.isInitial == true:
-    reachable(initial, target) or initial == target
-
-// For every transition, there exists a valid source state
-forall t in Transition:
-  exists s in State: t->source == s
+constraint NoEmptyBlocks [error]
+// Result: Holds
+forall b in Processing: !isEmpty(b.children)
 ```
 
-### Expressing "Exactly One" with Quantifiers
+**`x->p != null`** asks whether the pointer is set, even if its target is outside the chosen block. Reading on, as in `f->src.name`,
+sees only targets inside it. If there is none, `==` is false and `!=` is true, and `<` is refused.
 
-```
-// Exactly one initial state
-exists initial in State where initial.isInitial == true:
-  forall other in State where other.isInitial == true:
-    initial == other
-```
+Reading on works when the pointer leads to one concept. If it can lead to several, the check says so. Compare the target with an
+element instead: `exists t in descendants(T): x->p == t and t.name == "..."`.
 
-This reads: "There exists an initial state, and for all states marked initial, they must be the same one."
+## Combining conditions
 
-### Expressing "At Most One" with Quantifiers
+`and`, `or`, `not` (or `!`) and `implies`. `a implies b` is false only when `a` is true and `b` is not.
 
-```
-// At most one initial state (zero or one)
-forall s1 in State where s1.isInitial == true:
-  forall s2 in State where s2.isInitial == true:
-    s1 == s2
-```
+```constraints
+constraint IntegersStart [warning]
+// A parameter of type Integer has a start value.
+// Result: Holds
+forall p in descendants(Parameter): p.DataType == "Integer" implies p.InitValue != ""
 
----
-
-## Logical Operators
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `and` | Both must be true | `a and b` |
-| `or` | At least one must be true | `a or b` |
-| `not` or `!` | Negation | `not a` or `!a` |
-| `implies` | If-then (implication) | `a implies b` |
-
-### Negation with `not` (or `!`)
-
-The negation operator inverts a boolean expression. Both `not` and `!` work:
-
-```
-// These are equivalent:
-not s.isInitial
-!s.isInitial
-
-// Negate complex expressions with parentheses:
-not (a and b)
-!(a or b)
+constraint FedOrDisplay [error]
+// Every input gets a signal, or it belongs to the display.
+// Result: Broken at 1 element
+forall i in descendants(Input):
+  (exists f in descendants(Flow): f->dst == i) or (exists b in Compound: b.name == "FFT Display" and i.parent == b)
 ```
 
-### Examples
+Put a `forall`, `exists` or `one` in parentheses when something follows it. Without them it reaches to the end of the rule.
 
-```
-// A state cannot be both initial and final
-forall s in State:
-  not (s.isInitial == true and s.isFinal == true)
+Compare text with `==` and `!=`, and numbers also with `<`, `<=`, `>`, `>=`.
 
-// Using ! syntax
-forall s in State:
-  !(s.isInitial and s.isFinal)
+## Counting and uniqueness
 
-// Equivalent using implies:
-forall s in State:
-  s.isInitial == true implies s.isFinal == false
+```constraints
+constraint FewInputs [error]
+// No block has more than eight inputs, counting those of the blocks in it.
+// Result: Holds
+forall b in descendants(Processing): count(descendants(Input, b)) <= 8
 
-// A transition must have both source and target set
-forall t in Transition:
-  t->source != null and t->target != null
+constraint BlockNamesUnique [error]
+// Result: Holds
+unique(Processing, name)
 
-// Either the state is initial, or it has incoming transitions
-forall s in State:
-  s.isInitial == true or !isEmpty(s.incomingTransitions)
+constraint PortNamesUnique [error]
+// Result: Broken at 16 elements
+unique(descendants(Port), name)
 ```
 
-### Understanding `implies`
+`unique(T, attribute)` works for text, whole numbers and true/false.
 
-`A implies B` means "if A is true, then B must be true."
+## Following connections
 
-| A | B | A implies B |
-|---|---|-------------|
-| true | true | true |
-| true | false | **false** |
-| false | true | true |
-| false | false | true |
-
-**Key insight:** When A is false, the implication is always true (vacuously true).
+`supported(x, Connection, End)` follows connections from `x`, from their `src` to their `dst`, until they reach an `End`. It is true when
+**every** way leads to an `End` and none runs in a circle. It was made for safety arguments, where every claim must end in evidence:
 
 ```
-// If a state is final, it should have no outgoing transitions
-forall s in State:
-  s.isFinal == true implies isEmpty(s.outgoingTransitions)
-
-// If a transition has a guard, it must also have an event
-forall t in Transition:
-  t.guard != "" implies t.event != ""
-```
-
----
-
-## Comparison Operators
-
-| Operator | Meaning |
-|----------|---------|
-| `==` | Equal to |
-| `!=` | Not equal to |
-| `<` | Less than |
-| `<=` | Less than or equal |
-| `>` | Greater than |
-| `>=` | Greater than or equal |
-| `in` | Membership in collection |
-
-### Examples
-
-```
-// String comparison
-s.name == "Start"
-s.name != ""
-
-// Boolean comparison
-s.isInitial == true
-s.isFinal == false
-
-// Numeric comparison (if you have numeric attributes)
-s.priority > 0
-s.timeout <= 1000
-s.retryCount >= 1 and s.retryCount <= 5
-
-// Null checks
-t->source != null
-t.guard == null
-
-// Membership
-s in someCollection
-```
-
----
-
-## Navigation: Accessing Properties
-
-WebGME nodes have three types of properties, each with distinct syntax:
-
-| Type | Syntax | Returns |
-|------|--------|---------|
-| Attribute | `node.attrName` | Value (string, int, bool, etc.) |
-| Pointer | `node->ptrName` | Referenced node (or null) |
-| Set | `node[setName]` | Collection of nodes |
-
-### Attributes (dot `.`)
-
-Access attribute values:
-
-```
-node.attributeName
-
-// Examples
-s.name            // string attribute
-s.isInitial       // boolean attribute
-t.event           // string attribute
-t.guard           // string attribute
-```
-
-### Pointers (arrow `->`)
-
-Follow pointer references to other nodes:
-
-```
-node->pointerName
-
-// Examples
-t->source          // The source state of a transition
-t->target          // The target state of a transition
-sm->initialState   // The initial state of a state machine
-
-// Null checks
-t->source != null  // Pointer is set
-t->target == null  // Pointer is not set
-```
-
-In the Lean check, `!= null` means the pointer is set, even when its target is outside the checked
-model. Reading through a pointer (`t->source.name`) sees only targets inside the model: it compares
-as not equal to anything when the target is unset or outside.
-
-### Sets (brackets `[]`)
-
-Access set members (collections):
-
-```
-node[setName]
-
-// Examples - if State had a set called "tags"
-count(s[tags])
-isEmpty(s[tags])
-
-// With inverse navigation
-isEmpty(pointingTo(s, Transition, "source"))  // outgoing transitions
-```
-
-### Why Different Syntax?
-
-Names can collide! A node might have:
-- An attribute named `target`
-- A pointer named `target`
-- A set named `target`
-
-Distinct syntax prevents ambiguity:
-```
-node.target     // the attribute
-node->target    // the pointer
-node[target]    // the set
-```
-
-### Structural Navigation
-
-| Expression | Description |
-|------------|-------------|
-| `node.children` | All direct child nodes |
-| `node.parent` | The parent node |
-| `node.siblings` | Nodes with the same parent |
-
-```
-// Every state machine contains at least one state
-forall sm in StateMachine:
-  !isEmpty(sm.children)
-
-// States must be inside a state machine
-forall s in State:
-  s.parent != null
-```
-
----
-
-## Built-in Functions
-
-### Collection Functions
-
-#### `count(collection)` — Count elements
-
-```
-// At least 2 states required
-count(State) >= 2
-
-// No more than 10 transitions from a single state
-forall s in State:
-  count(s.outgoingTransitions) <= 10
-
-// isEmpty can be expressed with count
-count(collection) == 0  // same as isEmpty(collection)
-```
-
-#### `isEmpty(collection)` — Check if empty
-
-```
-// Initial state has no incoming transitions
-forall s in State where s.isInitial == true:
-  isEmpty(s.incomingTransitions)
-
-// For non-empty, use negation: !isEmpty(x) or not isEmpty(x)
-forall s in State where s.isFinal == false:
-  !isEmpty(s.outgoingTransitions)
-```
-
-### Quantifier Functions
-
-#### `all(collection, predicate)` — All elements satisfy predicate
-
-```
-// All children are states
-all(sm.children, isState)
-```
-
-#### `any(collection, predicate)` — Some element satisfies predicate
-
-```
-// At least one child is a final state
-any(sm.children, isFinal)
-```
-
-### Uniqueness Function
-
-#### `unique(collection, attribute)` — Attribute values are unique
-
-```
-// All states have unique names
-unique(State, "name")
-
-// All transitions have unique events (within same source)
-forall s in State:
-  unique(s.outgoingTransitions, "event")
-```
-
-The Lean check accepts `unique` when the collection is a concept or `descendants(Concept)` and the
-attribute is a string, integer or boolean. The attribute may be written bare (`unique(State, name)`)
-or quoted.
-
-### Descendants
-
-#### `descendants(Type)` — Every `Type` at any depth below the scope
-
-A concept name as a collection means the scope's direct children of that concept. When the nodes
-sit deeper, in nested folders or sub-models, use `descendants`:
-
-```
-// Every requirement in this requirements model or any requirements model inside it has an Id
-forall r in descendants(Requirement): r.Id != ""
-
-// No two of them share one
-unique(descendants(Requirement), Id)
-```
-
-#### `descendants(Type, node)` — Every `Type` below one node
-
-`node` is the variable of an enclosing quantifier:
-
-```
-// Every hazard in a hazard log has a name
-forall log in descendants(HazardModel):
-  forall h in descendants(Hazard, log): h.name != ""
-```
-
-### Exactly one
-
-#### `one x in Type: condition` — The condition holds for exactly one `x`
-
-```
-// Every hazard in the log is named in exactly one bowtie
-forall log in descendants(HazardModel):
-  forall h in descendants(Hazard, log):
-    one d in descendants(DRM):
-      exists k in descendants(Hazard, d): k.name == h.name
-```
-
-### Support
-
-#### `supported(node, Connection, Evidence, Reference->pointer)` — The node's support ends in evidence
-
-```
-// Every claim in the safety argument is backed by evidence in the end, and none by itself
 forall g in descendants(Goal): supported(g, SupportedBy, Solution, SupportRef->Ref)
 ```
 
-A node is supported when it is `Evidence`, or something is given in its support and **all** of that is
-supported too. A `Connection` leads from its `src` to its `dst`. The last part is optional: a
-`Reference` stands for the node its pointer names, which may be in another model below the scope.
-A claim with nothing below it, a connection that leads nowhere, and a circle all break the rule. The
-check names the node where the support breaks off, not every claim above it.
+The last part is optional: a `SupportRef` stands for the element that its pointer `Ref` names. In the radio it can follow signals:
 
-### Graph Functions
-
-Reachability depends on your domain's connectivity pattern. We provide domain-aware functions:
-
-#### `reachableVia(source, target, ConnectionType, "srcPtr", "dstPtr")` — Via edge objects
-
-Use when connectivity is through explicit connection objects (like Transitions).
-
-```
-// Reachability in a Statechart (via Transition objects)
-// Transition has 'source' and 'target' pointers
-forall target in State:
-  exists initial in State where initial.isInitial == true:
-    reachableVia(initial, target, Transition, "source", "target") or initial == target
+```constraints
+constraint OutputsArrive [error]
+// Every output leads to an input.
+// Result: Holds
+forall o in descendants(Output): supported(o, Flow, Input)
 ```
 
-#### `reachableBy(source, target, "pointerName")` — Via direct pointer chains
+The check names the element where a way breaks off, not every element before it.
 
-Use when nodes point directly to each other (like a linked list).
+## Common patterns
 
-```
-// Reachability in a linked list (via 'next' pointer)
-forall node in ListNode:
-  reachableBy(head, node, "next") or node == head
+| You want | Write |
+| --- | --- |
+| Something is filled in | `forall p in descendants(Parameter): p.DataType != ""` |
+| A pointer is set | `forall f in descendants(Flow): f->dst != null` |
+| Everything is covered by something | `forall i in descendants(Input): exists f in descendants(Flow): f->dst == i` |
+| Nothing leads to it | `forall i in descendants(Input): not (exists f in descendants(Flow): f->dst == i)` |
+| Exactly one | `one c in Compound: c.name == "Mixer"` |
+| No value twice | `unique(Processing, name)` |
+| No value twice, but only among some | `forall a in T where ...: forall b in T where ...: a.name == b.name implies a == b` |
+| A number in a range | `count(Flow) >= 1 and count(Flow) <= 20` |
 
-// Tree traversal via 'parent' pointer
-forall child in TreeNode:
-  reachableBy(child, root, "parent") or child == root
-```
+Rules about what happens **over time** have a form of their own, see [always.md](always.md).
 
-#### `connected(a, b, "pointerName")` — Direct connection check
+## When a rule does not work
 
-Check if one node directly points to another.
+| The check says | Do this |
+| --- | --- |
+| *Not a valid rule* | Read the message: usually a name that the metamodel does not have, or a missing colon |
+| *Holds*, but you expected a fault | Is the rule about direct children only? Use `descendants(T)`. Is there any `T` at all? A `forall` over nothing is true |
+| *Processing has no attribute "function"*, for `p in Primitive` | The metamodel says that a block holds any `Processing`, and the rule sees only what all of those have. Write `descendants(Primitive)` |
+| *No verdict* | The model may be too large for this rule, or the run was stopped. Choose a smaller element, or split the rule |
 
-```
-// Check if transition goes from A to B
-connected(t->source, t->target, "next")
+**Try every new rule on a model that should break it.** Lean proves what the rule says, not that it says what you meant.
 
-// Check direct parent relationship
-connected(child, parent, "parent")
-```
+These forms are part of the language but not of the Lean check yet: `define`, `pointingTo`, `reachableVia`, `reachableBy`, `connected`,
+`all`, `any` and `.siblings`. A rule that uses one is reported as not valid. `exists` often does the same: instead of
+`!isEmpty(pointingTo(i, Flow, "dst"))` write `exists f in descendants(Flow): f->dst == i`.
 
-#### `pointingTo(node, Type, "ptrName")` — Inverse navigation
-
-Find all nodes of a type where a pointer points TO a given node. Returns a collection.
-
-This is essential for "reverse" relationships. For example, a State doesn't have an `outgoingTransitions` attribute, but we can find transitions pointing FROM a state:
-
-```
-// Find all Transitions where 'source' pointer points to state s
-pointingTo(s, Transition, "source")  // returns list of outgoing transitions
-
-// Find all Transitions where 'target' pointer points to state s  
-pointingTo(s, Transition, "target")  // returns list of incoming transitions
-
-// Use with isEmpty/count
-!isEmpty(pointingTo(s, Transition, "source"))  // has outgoing transitions?
-count(pointingTo(s, Transition, "target")) >= 2  // at least 2 incoming?
-```
-
-**Why domain-specific?** Different domains have different connectivity patterns:
-
-| Domain | Pattern | Function to Use |
-|--------|---------|-----------------|
-| Statechart | Transition objects with src/dst | `reachableVia(a, b, Transition, "source", "target")` |
-| Linked List | Direct `next` pointer | `reachableBy(a, b, "next")` |
-| Tree | Direct `parent` pointer | `reachableBy(a, b, "parent")` |
-| Workflow | Flow objects with from/to | `reachableVia(a, b, Flow, "from", "to")` |
-
----
-
-## User-Defined Functions
-
-You can define reusable helper functions to simplify your constraints and create domain-specific abstractions.
-
-### Syntax
+## Reference
 
 ```
-define functionName(param1, param2) = expression
+constraintset <Name> for <Concept>
+
+constraint <Name> [error | warning | info]
+// What the rule is for
+<rule>
 ```
 
-### Example: Domain-Specific Reachability
-
-Instead of writing the verbose `reachableVia` call everywhere, define a simpler function:
-
-```
-constraintset StatechartConstraints for StateMachine
-
-// Define a domain-specific reachability function
-define reachable(src, dst) = 
-  reachableVia(src, dst, Transition, "source", "target")
-
-// Now use the simpler syntax in constraints
-constraint AllStatesReachable [error]
-forall target in State:
-  exists initial in State where initial.isInitial == true:
-    reachable(initial, target) or initial == target
-```
-
-### Example: Custom Predicates
-
-```
-constraintset StatechartConstraints for StateMachine
-
-// Use pointingTo for inverse navigation (State doesn't have transition attributes!)
-// Outgoing transitions = Transitions where 'source' points to this state
-define outgoing(s) = pointingTo(s, Transition, "source")
-
-// Incoming transitions = Transitions where 'target' points to this state
-define incoming(s) = pointingTo(s, Transition, "target")
-
-// Check if a state is a "dead end" (final with no outgoing)
-define isDeadEnd(s) = s.isFinal and isEmpty(outgoing(s))
-
-// Check if a state is "isolated" (no connections at all)
-define isIsolated(s) = isEmpty(incoming(s)) and isEmpty(outgoing(s))
-
-// Use in constraints
-constraint NoIsolatedNonInitialStates [error]
-forall s in State where !s.isInitial:
-  !isIsolated(s)
-```
-
-### Example: Linked List Helpers
-
-```
-constraintset LinkedListConstraints for List
-
-// Define pointer-based reachability for this domain
-define reaches(a, b) = reachableBy(a, b, "next")
-
-// Check if node is the tail (points to nothing)
-define isTail(n) = n.next == null
-
-constraint AllNodesReachableFromHead [error]
-forall node in ListNode:
-  reaches(head, node) or node == head
-```
-
-### Benefits of User-Defined Functions
-
-1. **Readability**: `reachable(a, b)` is clearer than `reachableVia(a, b, Transition, "source", "target")`
-2. **Reusability**: Define once, use in multiple constraints
-3. **Domain vocabulary**: Use terms that match your domain
-4. **Maintenance**: Change the definition in one place
-
-## Common Patterns
-
-### Pattern 1: Uniqueness
-
-**Ensure attribute values are unique across nodes:**
-
-```
-// Using unique function
-constraint UniqueStateNames [error]
-unique(State, "name")
-
-// Using nested forall (equivalent)
-constraint UniqueStateNames [error]
-forall s1 in State:
-  forall s2 in State where s1.name == s2.name:
-    s1 == s2
-```
-
-### Pattern 2: Exactly One
-
-**Ensure exactly one node satisfies a condition:**
-
-```
-constraint ExactlyOneInitialState [error]
-// There exists one, and all that match are the same
-exists initial in State where initial.isInitial == true:
-  forall other in State where other.isInitial == true:
-    initial == other
-```
-
-### Pattern 3: At Least One
-
-**Ensure at least one node exists or satisfies a condition:**
-
-```
-constraint AtLeastOneState [error]
-exists s in State: true
-
-constraint AtLeastOneFinalState [error]
-exists s in State: s.isFinal == true
-```
-
-### Pattern 4: At Most One
-
-**Ensure zero or one nodes satisfy a condition:**
-
-```
-constraint AtMostOneInitialState [error]
-forall s1 in State where s1.isInitial == true:
-  forall s2 in State where s2.isInitial == true:
-    s1 == s2
-```
-
-### Pattern 5: Required References
-
-**Ensure pointers are set:**
-
-```
-constraint TransitionsHaveEndpoints [error]
-forall t in Transition:
-  t->source != null and t->target != null
-```
-
-### Pattern 6: Type Constraints on Pointers
-
-**Ensure pointers reference the correct types:**
-
-```
-// The initialState must actually be marked as initial
-constraint InitialStateIsValid [error]
-forall sm in StateMachine:
-  sm->initialState != null implies sm->initialState.isInitial == true
-```
-
-### Pattern 7: No Cycles (for certain structures)
-
-**Detect unwanted self-references:**
-
-```
-// No self-loops on initial states
-constraint NoSelfLoopOnInitial [warning]
-forall t in Transition:
-  forall s in State where s.isInitial == true:
-    not (t->source == s and t->target == s)
-```
-
-### Pattern 8: Conditional Requirements
-
-**If-then rules:**
-
-```
-// If a state is final, it cannot be initial
-constraint FinalNotInitial [error]
-forall s in State:
-  s.isFinal == true implies s.isInitial == false
-
-// If a state has no outgoing transitions, it must be final
-constraint DeadEndsMustBeFinal [warning]
-forall s in State:
-  isEmpty(s.outgoingTransitions) implies s.isFinal == true
-```
-
-### Pattern 9: Cardinality Constraints
-
-**Min/max counts:**
-
-```
-// Between 2 and 20 states
-constraint StateCount [error]
-count(State) >= 2 and count(State) <= 20
-
-// Each state has at most 5 outgoing transitions
-constraint MaxTransitions [warning]
-forall s in State:
-  count(s.outgoingTransitions) <= 5
-```
-
-### Pattern 10: Bidirectional Consistency
-
-**Ensure symmetric relationships are consistent:**
-
-```
-// If t goes from A to B, then B should be reachable from A
-forall t in Transition:
-  t->source != null and t->target != null implies
-    reachable(t->source, t->target)
-```
-
----
-
-## Complete Reference
-
-### Constraint Syntax
-
-```
-constraintset <Name> for <ModelRootType>
-
-// Optional: define helper functions
-define functionName(params) = expression
-
-constraint <Name> [error|warning|info]
-// Description
-<expression>
-```
-
-### Scoping Rules
-
-| Element | Scope |
-|---------|-------|
-| `constraintset X for Y` | `Y` is the model root type; constraints apply per `Y` instance |
-| `forall x in Type` | `Type` refers to descendants of current model root |
-| `exists x in Type` | `Type` refers to descendants of current model root |
-| `count(Type)` | Counts instances within current model root |
-
-**Key insight:** All type references are automatically scoped to the current model instance. You never need to manually filter "States in this StateMachine"—that's implicit.
-
-### Expressions
-
-| Expression | Description |
-|------------|-------------|
-| `forall x in Type: expr` | Universal quantification |
-| `forall x in Type where cond: expr` | Filtered universal |
-| `exists x in Type: expr` | Existential quantification |
-| `exists x in Type where cond: expr` | Filtered existential |
-| `a and b` | Logical AND |
-| `a or b` | Logical OR |
-| `not a` | Logical NOT |
-| `a implies b` | Logical implication |
-| `a == b` | Equality |
-| `a != b` | Inequality |
-| `a < b`, `a <= b`, `a > b`, `a >= b` | Comparisons |
-| `x in collection` | Membership |
-| `node.attr` | Attribute access (values) |
-| `node->ptr` | Pointer access (references) |
-| `node[set]` | Set access (collections) |
-| `node.children` | Child nodes |
-| `node.parent` | Parent node |
-| `node.siblings` | Sibling nodes |
-
-### Functions
-
-| Function | Description |
-|----------|-------------|
-| `count(collection)` | Number of elements |
-| `isEmpty(collection)` | True if no elements (use `!isEmpty` for non-empty) |
-| `all(collection, pred)` | All satisfy predicate |
-| `any(collection, pred)` | Some satisfy predicate |
-| `unique(collection, attr)` | Attribute values unique |
-| `reachableVia(src, tgt, Type, "srcPtr", "dstPtr")` | Path via edge objects |
-| `reachableBy(src, tgt, "ptr")` | Path via pointer chain |
-| `connected(a, b, "ptr")` | Direct connection check |
-| `pointingTo(node, Type, "ptr")` | Inverse navigation (find nodes pointing to) |
-| `userDefined(args)` | Call user-defined function |
-
-### Literals
-
-| Literal | Example |
-|---------|---------|
-| Boolean | `true`, `false` |
-| String | `"hello"`, `'world'` |
-| Integer | `42`, `-1`, `0` |
-| Float | `3.14`, `-0.5` |
-| Null | `null` |
-
----
-
-## Tips and Best Practices
-
-1. **Start simple** — Write basic constraints first, then add complexity
-2. **Use meaningful names** — `UniqueStateNames` is better than `Constraint1`
-3. **Add descriptions** — Comments help others understand intent
-4. **Choose the right severity** — Reserve `[error]` for true violations
-5. **Test incrementally** — Verify each constraint works before adding more
-6. **Use `where` for filtering** — It's cleaner than `implies` for simple cases
-7. **Combine quantifiers carefully** — Nested quantifiers can be expensive on large models
-
----
-
-## Example: Complete Statechart Constraints
-
-```
-// Complete Statechart Domain Constraints
-// Ensures well-formed state machine models
-
-constraintset StatechartConstraints for StateMachine
-
-//=============================================================================
-// STRUCTURAL CONSTRAINTS
-//=============================================================================
-
-constraint UniqueStateNames [error]
-// Each state must have a unique name within the state machine
-forall s1 in State:
-  forall s2 in State where s1.name == s2.name:
-    s1 == s2
-
-constraint StatesHaveNames [error]
-// Every state must have a non-empty name
-forall s in State: s.name != ""
-
-constraint TransitionsHaveEndpoints [error]
-// Every transition must have both source and target
-forall t in Transition:
-  t->source != null and t->target != null
-
-//=============================================================================
-// INITIAL STATE CONSTRAINTS
-//=============================================================================
-
-constraint InitialStateExists [error]
-// There must be exactly one initial state
-exists s in State where s.isInitial == true:
-  forall other in State where other.isInitial == true:
-    s == other
-
-constraint InitialStateNotFinal [error]
-// The initial state cannot also be a final state
-forall s in State:
-  s.isInitial == true implies s.isFinal == false
-
-constraint InitialStateNoIncoming [warning]
-// Initial states typically have no incoming transitions
-forall s in State where s.isInitial == true:
-  isEmpty(s.incomingTransitions)
-
-//=============================================================================
-// FINAL STATE CONSTRAINTS
-//=============================================================================
-
-constraint FinalStateNoOutgoing [warning]
-// Final states should not have outgoing transitions
-forall s in State where s.isFinal == true:
-  isEmpty(s.outgoingTransitions)
-
-constraint FinalStateExists [info]
-// It's recommended to have at least one final state
-exists s in State: s.isFinal == true
-
-//=============================================================================
-// REACHABILITY CONSTRAINTS
-//=============================================================================
-
-constraint AllStatesReachable [error]
-// Every state must be reachable from the initial state
-// Uses reachableVia because connectivity is through Transition objects
-forall target in State:
-  exists initial in State where initial.isInitial == true:
-    reachableVia(initial, target, Transition, "source", "target") or initial == target
-
-constraint FinalStatesReachable [error]
-// All final states must be reachable
-forall final in State where final.isFinal == true:
-  exists initial in State where initial.isInitial == true:
-    reachableVia(initial, final, Transition, "source", "target")
-
-//=============================================================================
-// TRANSITION CONSTRAINTS
-//=============================================================================
-
-constraint NoDuplicateTransitions [warning]
-// Avoid duplicate transitions (same source, target, and event)
-forall t1 in Transition:
-  forall t2 in Transition:
-    (t1.source == t2.source and t1.target == t2.target and t1.event == t2.event)
-      implies t1 == t2
-
-constraint GuardsRequireEvents [info]
-// If a transition has a guard, it should also have an event
-forall t in Transition:
-  t.guard != "" implies t.event != ""
-
-//=============================================================================
-// CARDINALITY CONSTRAINTS
-//=============================================================================
-
-constraint MinimumStates [error]
-// A state machine must have at least 2 states
-count(State) >= 2
-
-constraint MaxTransitionsPerState [warning]
-// Avoid overly complex states
-forall s in State:
-  count(s.outgoingTransitions) <= 10
-```
-
-This comprehensive constraint set ensures statechart models are well-formed, reachable, and follow best practices!
+| Form | |
+| --- | --- |
+| `forall`, `exists`, `one` `x in <elements> [where <condition>]: <rule>` | every, some, exactly one |
+| `T`, `descendants(T)`, `descendants(T, x)` | elements of concept `T`: direct children of the scope, at any depth, below `x` |
+| `x.attribute`, `x->pointer`, `x[set]`, `x.parent`, `x.children` | reading an element |
+| `and`, `or`, `not`, `!`, `implies` | combining |
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `x in x2[set]` | comparing |
+| `count(...)`, `isEmpty(...)`, `unique(<elements>, attribute)` | about a group of elements |
+| `supported(x, Connection, End[, Reference->pointer])` | every way from `x` ends in an `End` |
+| `true`, `false`, `null`, `"text"`, `42`, `3.14` | values |
+
+Names with spaces or dots are written `«like this»`, see [naming.md](naming.md). How each form becomes Lean is in
+[lean-encoding.md](lean-encoding.md#constraints).

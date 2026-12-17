@@ -14,7 +14,7 @@ Lean side is generated from the metamodel of whatever project is open.
 | `src/routers/leanllm` | Drafts rules from plain English with a language model, and the bot's endpoint | Optional |
 | `src/evidence`, `src/routers/evidence` | Checks every commit and stores the results | Optional |
 | `lean/` | The Lean library that generated files build on | Yes |
-| `dist/` | The same generator for use from Node, without WebGME | No |
+| `dist/` | For Node programs without WebGME: the parser, the generator of Lean types, the drafting tools | No |
 
 ## What the server needs
 

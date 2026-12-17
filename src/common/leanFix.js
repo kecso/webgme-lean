@@ -224,25 +224,16 @@ var WebGMELeanFix = (() => {
   function generateDomainDSL(metamodel) {
     const keywords = [];
     const typeDefinitions = [];
-    const validationRules = [];
-    const leanImports = [
-      "WebGMELean.Core",
-      "WebGMELean.Tactics"
-    ];
     for (const node of metamodel.nodes) {
       keywords.push(node.name);
       const typeDef = generateTypeDefinition(node);
       typeDefinitions.push(typeDef);
-      const rules = generateValidationRules(node);
-      validationRules.push(...rules);
     }
     return {
       name: metamodel.name,
       mainType: metamodel.rootType,
       keywords,
-      typeDefinitions,
-      validationRules,
-      leanImports
+      typeDefinitions
     };
   }
   function mapAttributeType(attrType) {
@@ -293,46 +284,6 @@ var WebGMELeanFix = (() => {
         max: cont.max
       }))
     };
-  }
-  function generateValidationRules(node) {
-    const rules = [];
-    for (const ptr of node.pointers) {
-      if (ptr.min > 0) {
-        rules.push({
-          description: `${node.name}.${ptr.name} must be set`,
-          leanPredicate: `fun (n : Node) => n.metaType == "${node.name}" \u2192 Connectivity.hasPointer n "${ptr.name}"`
-        });
-      }
-      if (ptr.targetTypes.length > 0) {
-        const typeCheck = ptr.targetTypes.map((t) => `target.metaType == "${t}"`).join(" \u2228 ");
-        rules.push({
-          description: `${node.name}.${ptr.name} must point to ${ptr.targetTypes.join(" or ")}`,
-          leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          match n.getPointer "${ptr.name}" with
-          | none => true
-          | some targetId => match m.getNode targetId with
-            | none => false
-            | some target => ${typeCheck}`
-        });
-      }
-    }
-    for (const cont of node.containments) {
-      if (cont.min > 0) {
-        rules.push({
-          description: `${node.name} must contain at least ${cont.min} ${cont.childType}`,
-          leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2265 ${cont.min}`
-        });
-      }
-      if (cont.max !== null) {
-        rules.push({
-          description: `${node.name} must contain at most ${cont.max} ${cont.childType}`,
-          leanPredicate: `fun (m : Model) (n : Node) => n.metaType == "${node.name}" \u2192 
-          Connectivity.countChildrenOfType m n "${cont.childType}" \u2264 ${cont.max}`
-        });
-      }
-    }
-    return rules;
   }
   var leanIdent = leanAtom;
   function memberIdent(owner, member) {

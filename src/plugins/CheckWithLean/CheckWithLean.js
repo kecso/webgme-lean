@@ -564,7 +564,7 @@ define([
             });
             modelType = rootRecord && rootRecord.metaType;
             if (!modelType || modelType === 'FCO') {
-                callback(new Error('Choose an instance of a concept Lean can check.'), self.result);
+                callback(new Error('Choose a model to check: an element that is an instance of a concept. The root of a project usually is not.'), self.result);
                 return;
             }
             if (scope !== constraintCheck.DEFAULT_SCOPE && modelType !== scope) {

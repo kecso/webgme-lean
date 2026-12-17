@@ -5,11 +5,6 @@
 
 constraintset StatechartConstraints for StateChart
 
-define reachable(src, dst) = reachableVia(src, dst, Transition, "src", "dst")
-
-define hasOutgoing(s) = !isEmpty(pointingTo(s, Transition, "src"))
-define hasIncoming(s) = !isEmpty(pointingTo(s, Transition, "dst"))
-
 constraint UniqueStateNames [error]
 forall s1 in State:
   forall s2 in State where s1.name == s2.name:
@@ -37,10 +32,10 @@ forall t in Transition:
   forall e in EndState:
     t->src != e
 
-constraint AllStatesReachable [error]
-forall target in State:
-  exists initial in InitState:
-    reachable(initial, target) or initial == target
+constraint StatesEntered [error]
+// Every state but the initial one can be entered.
+forall s in State:
+  (exists t in Transition: t->dst == s) or (exists i in InitState: i == s)
 
 constraint NoDuplicateTransitions [warning]
 forall t1 in Transition:

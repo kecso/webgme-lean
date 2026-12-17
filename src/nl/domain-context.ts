@@ -71,9 +71,6 @@ function generateSyntaxReference(): string {
 \`\`\`
 constraintset <Name> for <RootType>
 
-// Optional helper functions
-define <funcName>(<params>) = <expression>
-
 constraint <ConstraintName> [severity]
 // Comment describing the constraint
 <expression>

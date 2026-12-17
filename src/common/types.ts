@@ -64,22 +64,6 @@ export interface Metamodel {
   nodes: MetaNode[];
 }
 
-export interface NodeData {
-  id: string;
-  metaType: string;
-  name: string;
-  attributes: Record<string, unknown>;
-  pointers: Record<string, string | null>;
-  sets: Record<string, string[]>;
-  children: string[];
-  parent: string | null;
-}
-
-export interface ModelData {
-  nodes: NodeData[];
-  root: string;
-}
-
 export type ConstraintOperator =
   | 'forall'
   | 'exists'
@@ -159,49 +143,4 @@ export interface CallExpr extends ConstraintExpression {
   type: 'call';
   function: string;
   arguments: ConstraintExpression[];
-}
-
-export interface Constraint {
-  name: string;
-  description?: string;
-  expression: ConstraintExpression;
-  severity: 'error' | 'warning' | 'info';
-}
-
-export interface FunctionDefinition {
-  name: string;
-  parameters: string[];
-  body: ConstraintExpression;
-  description?: string;
-}
-
-export interface ConstraintSet {
-  name: string;
-  /** The model root type - constraints are evaluated per instance of this type */
-  targetType: string;
-  /** Scoping mode for type references (default: descendants) */
-  scopeMode?: 'descendants' | 'children' | 'global';
-  /** User-defined helper functions */
-  definitions?: FunctionDefinition[];
-  constraints: Constraint[];
-}
-
-export interface VerificationResult {
-  constraintName: string;
-  passed: boolean;
-  message?: string;
-  violatingNodes?: string[];
-  leanOutput?: string;
-}
-
-export interface VerificationReport {
-  modelName: string;
-  timestamp: string;
-  results: VerificationResult[];
-  summary: {
-    total: number;
-    passed: number;
-    failed: number;
-    warnings: number;
-  };
 }

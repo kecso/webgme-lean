@@ -57,8 +57,6 @@ var KEYWORDS = [
 var FUNCTIONS = [
     {label: 'count', detail: 'Count elements', documentation: 'count(collection)'},
     {label: 'isEmpty', detail: 'Empty check', documentation: 'isEmpty(collection)'},
-    {label: 'all', detail: 'Universal check', documentation: 'all(collection, predicate)'},
-    {label: 'any', detail: 'Existential check', documentation: 'any(collection, predicate)'},
     {label: 'unique', detail: 'Uniqueness', documentation: 'unique(collection, attribute)'},
     {label: 'descendants', detail: 'Every node of a concept below the scope',
         documentation: 'descendants(Concept): every Concept anywhere below the checked model, not only its ' +
@@ -69,7 +67,7 @@ var FUNCTIONS = [
             'last part is optional: a Reference stands for the node its pointer names.'}
 ];
 
-var NAVIGATION = ['children', 'parent', 'siblings'];
+var NAVIGATION = ['children', 'parent'];
 
 // A bound the META does not set is null. WebGME writes it as -1, and some older projects as text.
 function cardinality(value) {

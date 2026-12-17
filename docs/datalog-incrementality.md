@@ -1,5 +1,7 @@
 # Model-delta incrementality (without dumbing Lean down)
 
+**A design note. Nothing on this page is built.** What CheckWithLean does today is in [incremental-checking.md](incremental-checking.md).
+
 Two goals collide if we are not careful:
 
 1. **Interactive incrementality** on large, frequently edited models.
@@ -25,8 +27,8 @@ in `leanCheck.buildProgram`.
 Keep the current style of encoding (and Domain.olean reuse):
 
 - META → structures, `Coe`, containment, meta rules
-- Constraints → functions on the *typed model* (or clear structured views)
-- Instance check → closed obligations (`… = true := rfl`) when you want a kernel proof
+- Constraints → propositions about the *typed model* (or clear structured views)
+- Instance check → closed theorems (`… := by decide`) that the kernel checks
 
 That path is for **audits, CI, and formal guarantees**. Domain compilation reuse
 ([incremental-checking.md](./incremental-checking.md)) still helps when META is
@@ -57,7 +59,7 @@ partial def loop (s : IO.Ref Live) : IO Unit := do
   | .addTransition src dst =>
       ...
   | .audit =>
-      -- optional: emit a Check.lean snapshot and ask the kernel for rfl proofs
+      -- optional: emit a Check.lean snapshot and ask the kernel for proofs
       pure ()
   loop s
 ```
@@ -68,7 +70,7 @@ partial def loop (s : IO.Ref Live) : IO Unit := do
 | --- | --- |
 | Process stays up | No repeated `lake env lean` startup; Domain already loaded/native-compiled. |
 | Model as a runtime value | Edits update `StateChart` in memory; no regenerating thousands of `def` lines. |
-| “Re-check theorems” in practice | Usually **re-evaluate** the `Bool` functions (`ExactlyOneInit m`), not re-add kernel `theorem`s each keystroke. Kernel `rfl` remains for on-demand audit. |
+| “Re-check theorems” in practice | Usually **re-evaluate** the `Bool` functions (`ExactlyOneInit m`), not re-add kernel `theorem`s each keystroke. Kernel proofs remain for on-demand audit. |
 | Automatic O(delta) | **No.** Calling `UniqueStateNames m` after each edit still walks whatever that function quantifies over, unless *you* write incremental/indexed helpers. |
 
 So this is worth considering as “Lean as a live checker service,” not as free
@@ -78,7 +80,7 @@ maintainer behind those functions.
 ### Rough performance vs today’s CheckWithLean
 
 Today (per check): generate source → (maybe) rebuild Domain → new Lean process →
-elaborate every node `def` → reduce every `… := rfl`. On the small Counter
+elaborate every node `def` → decide every theorem. On the small Counter
 example that is already on the order of **~0.3–1 s** wall time dominated by
 process/elaborate overhead; cost grows badly with node count because elaboration
 is O(|model|) text and terms every time.

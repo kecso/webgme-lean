@@ -213,7 +213,7 @@ describe('leanCheck', function () {
         assert.ok(program.source.indexOf('((e1 != e2) = true)') !== -1);
     });
 
-    it('rejects a definition, which Lean does not encode yet', function () {
+    it('rejects a definition, which the Lean check does not accept yet', function () {
         var program = leanCheck.buildProgram({
             domainSource: domain,
             scopeType: 'Box',

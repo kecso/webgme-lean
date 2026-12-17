@@ -71,3 +71,6 @@ concepts); later ones take well under a second. The compiled types are kept in `
 **Lean proves what a rule says, not that it says what was asked.** When the bot passes the user's words as
 `description`, other models are asked whether the rule says that, and the answer lists their doubts. A doubt is a
 warning to show to the user, never a verdict.
+
+Without WebGME, `ConstraintMCPServer` and `createMCPHandler` from the package `webgme-lean` offer the same tools. Give them `compile` (see
+`src/common/leanDraft.js`). Without it they check only the grammar, and say so.

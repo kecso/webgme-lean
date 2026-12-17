@@ -36,17 +36,13 @@ elan run leanprover/lean4:v4.37.0 lean examples/statechart/Counter.lean
 
 ## Check the library
 
-The shared Lean library is the Lake package in `lean/`:
-
 ```sh
 cd lean
 lake build
 ```
 
-Model checks from the Constraint Manager use a separate `Generated` Lake library.
-Domain types and constraint defs go in `Generated/Domain.lean`; the instance goes in
-`Generated/Check.lean`. See [incremental-checking.md](./incremental-checking.md).
-For model-delta incrementality (not Lean), see [datalog-incrementality.md](./datalog-incrementality.md).
+This compiles the four files that generated checks use: `Coverage`, `Argument`, `Always` and `Network`. What CheckWithLean generates
+goes to `lean/Generated/`, see [incremental-checking.md](./incremental-checking.md).
 
 ## What a check establishes
 
