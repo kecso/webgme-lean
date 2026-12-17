@@ -2,6 +2,9 @@
 
 This tutorial teaches you how to write formal constraints for your WebGME domain models using the webgme-lean constraint language. We'll use a **Statechart** domain as our running example.
 
+> **Not everything here can be checked with Lean yet.** A rule that uses `define`, `pointingTo`, `reachableVia`, `reachableBy`,
+> `connected`, `all`, `any` or `.siblings` is reported as "Not a valid rule".
+
 ## Table of Contents
 
 1. [Getting Started](#getting-started)
