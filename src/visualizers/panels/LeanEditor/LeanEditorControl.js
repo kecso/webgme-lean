@@ -492,9 +492,16 @@ define([
     LeanEditorControl.prototype._openLean = function () {
         var self = this;
         var concept;
+        var root;
+        var type;
         var scope = this._scope || constraintCheck.DEFAULT_SCOPE;
         if (scope === constraintCheck.DEFAULT_SCOPE) {
-            this._widget.showCheckResult('Check with Lean', this._runLean(''));
+            // Lean checks an instance of a concept, which the root of a project rarely is.
+            root = this._client.getNode('');
+            type = root && root.getMetaTypeId() && this._client.getNode(root.getMetaTypeId());
+            this._widget.showCheckResult('Check with Lean', type && type.getAttribute('name') !== 'FCO' ? this._runLean('') :
+                Promise.reject(new Error('Choose a concept in the toolbar first, in place of ROOT. The rules are then about one ' +
+                    'element of that concept and what is in it, and you can choose which one to check.')));
             return;
         }
         concept = this._conceptByName(scope);

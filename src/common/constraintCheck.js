@@ -463,16 +463,47 @@ function parseText(text) {
     return new Parser(tokenize(String(text || ''))).parseDocument();
 }
 
+// Forms that the language has and that leanCheck.js cannot put into Lean.
+var NOT_IN_LEAN = {reachableVia: true, reachableBy: true, connected: true, pointingTo: true, all: true, any: true, siblings: true};
+
+function notInLean(name) {
+    return 'The Lean check does not accept ' + name + ' yet.';
+}
+
 function checkText(text) {
+    var parsed;
+    var found = {};
+
+    function walk(part) {
+        if (!part || typeof part !== 'object') {
+            return;
+        }
+        if ((part.k === 'call' || part.k === 'attr') && NOT_IN_LEAN[part.name] && (part.k === 'call' || part.name === 'siblings')) {
+            found[part.name] = true;
+        }
+        Object.keys(part).forEach(function (key) {
+            walk(part[key]);
+        });
+    }
+
     try {
-        parseText(text);
+        parsed = parseText(text);
     } catch (err) {
         return {
             ok: false,
             messages: [{severity: 'error', message: err.message || String(err)}]
         };
     }
-    return {ok: true, messages: []};
+    if (parsed.defines.length) {
+        found.define = true;
+    }
+    walk(parsed.constraints);
+    return {
+        ok: !Object.keys(found).length,
+        messages: Object.keys(found).map(function (name) {
+            return {severity: 'error', message: notInLean(name)};
+        })
+    };
 }
 
 var api = {
@@ -483,7 +514,9 @@ var api = {
     readStored: readStored,
     writeStored: writeStored,
     parseText: parseText,
-    checkText: checkText
+    checkText: checkText,
+    NOT_IN_LEAN: NOT_IN_LEAN,
+    notInLean: notInLean
 };
 
 if (typeof module === 'object' && module && module.exports) {

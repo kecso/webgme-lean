@@ -128,15 +128,13 @@ define([
             defaultToken: '',
             tokenPostfix: '.constraint',
             keywords: [
-                'constraintset', 'constraint', 'for', 'define',
+                'constraintset', 'constraint', 'for',
                 'forall', 'exists', 'in', 'where', 'always', 'uses',
                 'implies', 'and', 'or', 'not',
                 'true', 'false', 'null'
             ],
             functions: [
-                'count', 'isEmpty', 'all', 'any', 'unique', 'supported',
-                'reachableVia', 'reachableBy', 'connected', 'pointingTo',
-                'children', 'parent', 'siblings'
+                'count', 'isEmpty', 'unique', 'descendants', 'supported', 'children', 'parent'
             ],
             operators: ['==', '!=', '<=', '>=', '<', '>', '->', '=>'],
             symbols: /[=><!~?:&|+\-*\/\^%]+/,
@@ -543,7 +541,7 @@ define([
         var conceptsTitle = cheatElement('h3', null, 'Concepts');
 
         intro.textContent = scope === 'ROOT'
-            ? 'Constraints in this set apply across the whole project.'
+            ? 'Choose a concept in the toolbar, in place of ROOT. Lean checks an element of that concept and what is in it.'
             : scope
                 ? 'Constraints in this set apply inside one ' + scope + '.'
                 : 'Choose a scope concept to say which model these constraints describe.';
@@ -571,8 +569,7 @@ define([
             'node->pointer',
             'node[set]',
             'node.children',
-            'node.parent',
-            'node.siblings'
+            'node.parent'
         ].join('\n')));
 
         body.appendChild(cheatElement('h3', null, 'Checks'));
@@ -614,7 +611,6 @@ define([
             var pointer = pointerOwner.pointers[0];
             lines.push('forall ' + variable + ' in ' + pointerOwner.name + ':');
             lines.push('  ' + variable + '->' + pointer.name + ' != null');
-            lines.push('pointingTo(' + variable + ', ' + pointerOwner.name + ', "' + pointer.name + '")');
         }
         if (concepts.length > 1) {
             lines.push('unique(' + concepts[0] + ', "name")');

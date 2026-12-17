@@ -81,7 +81,7 @@ npm start
    forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 
    constraint OutputsArrive [error]
-   // Every output can be traced back to an input.
+   // Every output leads to an input.
    forall o in descendants(Output): supported(o, Flow, Input)
    ```
 
@@ -101,8 +101,8 @@ constraint InputsFed [error]
 forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 ```
 
-`for Compound` is the scope: the rules are about one `Compound` and what is in it. Choose a concept here. With `ROOT`, the default, the
-check usually stops with an error, because the root of a project is rarely an instance of a concept.
+`for Compound` is the scope: the rules are about one `Compound` and what is in it. A new set says
+`ROOT`; choose a concept in its place, because Lean checks an element of a concept.
 
 | Form | Meaning |
 | --- | --- |
@@ -112,10 +112,10 @@ check usually stops with an error, because the root of a project is rarely an in
 | `x.children`, `x.parent` | Containment |
 | `and`, `or`, `not`, `implies`, `==`, `!=`, `<`, `<=`, `>`, `>=` | The usual operators |
 | `count(...)`, `isEmpty(...)`, `unique(T, attr)` | Number of elements, none, no value twice |
-| `supported(x, Connection, Evidence)` | All support of `x` ends in evidence, without circles |
+| `supported(x, Connection, End)` | Every chain of connections from `x` leads to an `End`, without circles |
 
 Names with spaces or dots, and names that several concepts share, are written in `«…»`, such as `c.«Status Summary»`
-([naming](docs/naming.md)). The [tutorial](docs/constraint-tutorial.md) has many examples.
+([naming](docs/naming.md)). The [tutorial](docs/constraint-tutorial.md) explains each form with rules you can try.
 
 The language also has `define`, `pointingTo`, `reachableVia`, `reachableBy`, `connected`, `all` and `any`. **The Lean check does not
 accept these yet**: a rule that uses one is reported as not valid.
@@ -133,8 +133,8 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | `src/common` | Reading the metamodel, parsing rules, generating Lean, running Lean, the words for results |
 | `src/routers/leanllm`, `src/nl`, `src/mcp` | Drafting rules with a language model |
 | `src/evidence`, `src/routers/evidence` | Evidence for each commit |
-| `lean/WebGMELean` | The Lean library. `Coverage`, `Argument`, `Always` and `Network` are what generated files use |
-| `examples/statechart` | Rules for the `StateChart` seed (with `define`, so not for the Lean check yet), and small Lean examples |
+| `lean/WebGMELean` | The Lean library that generated files use: theorems proved once, for every model |
+| `examples/statechart` | Rules for the `StateChart` seed with a sample model, and small Lean examples |
 
 ## Documentation
 

@@ -186,12 +186,6 @@ define([
         return 'FCO';
     }
 
-    function projectName(client) {
-        var projectId = client.getActiveProjectId ? client.getActiveProjectId() : '';
-        var name = String(projectId || 'Domain').split('+').pop();
-        return name || 'Domain';
-    }
-
     /** Path → key of every META node (docs/naming.md), the same keys the server uses. */
     function conceptKeys(client) {
         var metaNodes = client.getAllMetaNodes(true) || {};
@@ -231,22 +225,9 @@ define([
         });
 
         return {
-            name: projectName(client),
             rootType: nodes.length ? mainTypeOf(client, nodes, keys) : '',
             types: nodes
         };
-    }
-
-    function generateFix(client) {
-        var collected = collectConcepts(client);
-        if (collected.types.length === 0) {
-            return '';
-        }
-        return leanFix.generateLeanTypes(leanFix.generateDomainDSL({
-            name: collected.name,
-            rootType: collected.rootType,
-            nodes: collected.types
-        }));
     }
 
     function vocabulary(client) {
@@ -259,7 +240,6 @@ define([
 
     return {
         conceptKeys: conceptKeys,
-        generateFix: generateFix,
         vocabulary: vocabulary
     };
 });

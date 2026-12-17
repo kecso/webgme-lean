@@ -73,17 +73,13 @@ export function vocabularyToDSL(rootType: string | undefined, types: VocabType[]
   return {
     mainType: rootType,
     keywords: typeDefinitions.map(function (type) { return type.name; }),
-    typeDefinitions: typeDefinitions,
-    validationRules: [],
-    leanImports: []
+    typeDefinitions: typeDefinitions
   };
 }
 
 const bareDSL: DomainDSL = {
   keywords: [],
-  typeDefinitions: [],
-  validationRules: [],
-  leanImports: []
+  typeDefinitions: []
 };
 
 export function explainText(constraint: string) {

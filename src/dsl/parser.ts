@@ -16,8 +16,7 @@ import {
   SetExpr,
   LiteralExpr,
   VariableExpr,
-  CallExpr,
-  FunctionDefinition
+  CallExpr
 } from '../common/types';
 
 export class ConstraintParser extends CstParser {
@@ -497,24 +496,4 @@ export function parseConstraint(input: string): ConstraintExpression {
   
   const visitor = new ConstraintVisitor();
   return visitor.visit(cst);
-}
-
-/**
- * Parse a function definition
- * Syntax: define name(param1, param2) = expression
- */
-export function parseFunctionDefinition(input: string): FunctionDefinition {
-  const match = input.match(/^define\s+(\w+)\s*\(\s*([^)]*)\s*\)\s*=\s*(.+)$/s);
-  if (!match) {
-    throw new Error('Invalid function definition syntax. Expected: define name(params) = expression');
-  }
-
-  const name = match[1];
-  const paramsStr = match[2].trim();
-  const bodyStr = match[3].trim();
-
-  const parameters = paramsStr ? paramsStr.split(',').map(p => p.trim()) : [];
-  const body = parseConstraint(bodyStr);
-
-  return { name, parameters, body };
 }

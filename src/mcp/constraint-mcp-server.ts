@@ -516,7 +516,7 @@ export class ConstraintMCPServer {
       return {
         content: [{
           type: 'text',
-          text: 'No domain configured yet.\n\n' + require('../nl/domain-context').generateCompactContext({ keywords: [], typeDefinitions: [], validationRules: [], leanImports: [] })
+          text: 'No domain configured yet.\n\n' + require('../nl/domain-context').generateCompactContext({ keywords: [], typeDefinitions: [] })
         }]
       };
     }

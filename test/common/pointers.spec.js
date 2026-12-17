@@ -95,7 +95,9 @@ var constraints = [
     'constraint SomeRefReachesT [error]',
     'exists r in Ref: r->ref.label == "T"',
     'constraint NoRefReachesU [error]',
-    'forall r in Ref: r->ref.label != "U"'
+    'forall r in Ref: r->ref.label != "U"',
+    'constraint NoRefReachesOther [error]',
+    'forall r in Ref: r->ref.name != "other" and (exists q in Ref: q->ref.name == "t")'
 ].join('\n');
 
 function program(withUnset, text) {
@@ -196,6 +198,12 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         });
         assert.strictEqual(diagnosis.failures[0].kind, 'meta');
         assert.strictEqual(diagnosis.failures[0].detail, 'r3 has no ref, which the META requires.');
+    });
+
+    it('says why nothing can be read through a pointer that holds no value of one concept', function () {
+        var built = program(false, 'constraintset P for Case\nconstraint C [error]\nforall s in Step: s->next.name != "x"');
+        assert.strictEqual(built.ok, false);
+        assert.match(built.error, /through the pointer next of Step yet, because it can lead back to Step/);
     });
 
     it('refuses to order a value read through a pointer', function () {

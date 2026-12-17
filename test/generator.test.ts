@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateDomainDSL, generateLeanTypes, generateDSLDocumentation } from '../src/generator/dsl-generator';
+import { generateDomainDSL, generateLeanTypes } from '../src/generator/dsl-generator';
 import { Metamodel } from '../src/common/types';
 import statechartMetamodel from '../examples/statechart/metamodel.json';
 
@@ -74,33 +74,6 @@ describe('DSL Generator', () => {
       const activeAttr = elementType.attributes.find(a => a.name === 'active');
       expect(activeAttr!.type).toBe('bool');
       expect(activeAttr!.leanType).toBe('Bool');
-    });
-
-    it('should generate validation rules for required pointers', () => {
-      const metamodelWithRequired: Metamodel = {
-        ...sampleMetamodel,
-        nodes: [
-          ...sampleMetamodel.nodes,
-          {
-            name: 'Link',
-            isAbstract: false,
-            baseType: null,
-            attributes: [],
-            pointers: [
-              { name: 'source', targetTypes: ['Element'], min: 1, max: 1 },
-              { name: 'target', targetTypes: ['Element'], min: 1, max: 1 }
-            ],
-            sets: [],
-            containments: []
-          }
-        ]
-      };
-
-      const dsl = generateDomainDSL(metamodelWithRequired);
-      const requiredRules = dsl.validationRules.filter(r => 
-        r.description.includes('must be set')
-      );
-      expect(requiredRules.length).toBeGreaterThan(0);
     });
   });
 
@@ -379,45 +352,6 @@ describe('DSL Generator', () => {
       expect(leanCode).not.toContain('structure Box extends Colored');
       expect(leanCode).toContain('def _Box_Swatch_child_cardinality');
       expect(leanCode).toContain('.cBox => isA child .cSwatch');
-    });
-  });
-
-  describe('generateDSLDocumentation', () => {
-    it('should generate markdown documentation', () => {
-      const dsl = generateDomainDSL(sampleMetamodel);
-      const docs = generateDSLDocumentation(dsl);
-
-      expect(docs).toContain('# Domain-Specific Constraint Language');
-      expect(docs).toContain('## Types');
-      expect(docs).toContain('### Root');
-      expect(docs).toContain('### Element');
-    });
-
-    it('should document attributes', () => {
-      const dsl = generateDomainDSL(sampleMetamodel);
-      const docs = generateDSLDocumentation(dsl);
-
-      expect(docs).toContain('**Attributes:**');
-      expect(docs).toContain('`name`: string');
-      expect(docs).toContain('`value`: int');
-    });
-
-    it('should document pointers', () => {
-      const dsl = generateDomainDSL(sampleMetamodel);
-      const docs = generateDSLDocumentation(dsl);
-
-      expect(docs).toContain('**Pointers:**');
-      expect(docs).toContain('`target`');
-    });
-
-    it('should include syntax reference', () => {
-      const dsl = generateDomainDSL(sampleMetamodel);
-      const docs = generateDSLDocumentation(dsl);
-
-      expect(docs).toContain('## Constraint Syntax');
-      expect(docs).toContain('### Quantifiers');
-      expect(docs).toContain('forall');
-      expect(docs).toContain('exists');
     });
   });
 });
