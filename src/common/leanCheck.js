@@ -472,7 +472,7 @@
      * kept is the same as in the whole model. Children that are left out are left out of the
      * child lists too, so a constraint may not read those lists itself.
      */
-    function readableNodes(nodes, rootId, constraints, types) {
+    function readableNodes(nodes, rootId, constraints, types, concepts) {
         var byId = {};
         var parents = {};
         var kept = {};
@@ -488,6 +488,9 @@
                 throw new Error('A constraint that reads .children needs the whole model; ' +
                     'turn off "Constraints only".');
             }
+        });
+        (concepts || []).forEach(function (name) {
+            named[name] = true;
         });
         nodes.forEach(function (node) {
             byId[node.id] = node;
@@ -715,6 +718,9 @@
         }
         if (expr.k === 'quant') {
             return translateQuant(expr, env, types, scopeType);
+        }
+        if (expr.k === 'always') {
+            throw new Error(ALWAYS_FORM);
         }
         if (expr.k === 'bin') {
             left = translateExpr(expr.left, env, types, scopeType);
@@ -1898,6 +1904,145 @@
         });
     }
 
+    var ALWAYS_FORM = 'A rule about behavior has the form: forall x in Concept: always abs(x.quantity) <= limit.';
+    // Theorems that a rule with `always` rests on: what its theory asks of the model, and whether the limit is high enough.
+    var THEORY = '_theory_';
+    var ENOUGH = '_enough_';
+
+    /** The theories that a set names, with names that a theory gives to concepts replaced by the concepts themselves. */
+    function applyTheories(parsed, given, types, scopeType) {
+        var used = (parsed.uses || []).map(function (name) {
+            var theory = given && given[name];
+            if (!theory) {
+                throw new Error('There is no theory "' + name + '" on this server.');
+            }
+            if (theory.scope !== scopeType) {
+                throw new Error('The theory ' + name + ' is about ' + theory.scope + ', not ' + scopeType + '.');
+            }
+            theory.reads.forEach(function (concept) {
+                if (!types[concept]) {
+                    throw new Error('The theory ' + name + ' needs the concept ' + concept + ', which this language does not have.');
+                }
+            });
+            return theory;
+        });
+        var names = Object.assign.apply(null, [{}].concat(used.map(function (theory) { return theory.names || {}; })));
+        function known(name) {
+            return !types[name] && names[name] || name;
+        }
+        eachExpr(parsed.constraints, function (expr) {
+            if (expr.k === 'quant') {
+                expr.domain = known(expr.domain);
+            } else if (expr.k === 'name') {
+                expr.name = known(expr.name);
+            }
+        });
+        return used;
+    }
+
+    function isAlways(constraint) {
+        var found = false;
+        eachExpr([constraint], function (expr) {
+            found = found || expr.k === 'always';
+        });
+        return found;
+    }
+
+    /**
+     * A rule with `always`, as the statement about every behavior that the theory allows, and its proof: the theory's law for the
+     * quantity, its conditions on the model, and a limit that is high enough. Only the last two depend on the model, and
+     * Lean decides them like any other rule.
+     */
+    function alwaysRule(constraint, theories, types, scopeType) {
+        var rule = constraint.body;
+        var left = rule.k === 'quant' && rule.body.k === 'always' ? rule.body.body : null;
+        var scope = leanIdent(scopeType);
+        var name = leanIdent(constraint.name);
+        var theory = null;
+        var quantity = null;
+        var x;
+        var env;
+        var limit;
+        var binders;
+        var list;
+        var condition;
+        var enough;
+        if (!theories.length) {
+            throw new Error('A rule with "always" needs a theory of how the model behaves: uses <theory>.');
+        }
+        if (!left || rule.q !== 'forall' || rule.below || left.k !== 'bin' || left.op !== '<=' || left.left.k !== 'call' || left.left.name !== 'abs' ||
+                left.left.args.length !== 1 || left.left.args[0].k !== 'attr' || left.left.args[0].expr.k !== 'name' ||
+                left.left.args[0].expr.name !== rule.variable) {
+            throw new Error(ALWAYS_FORM);
+        }
+        theories.forEach(function (item) {
+            item.quantities.forEach(function (known) {
+                if (known.of === rule.domain && known.name === left.left.args[0].name) {
+                    theory = item;
+                    quantity = known;
+                }
+            });
+        });
+        if (!quantity) {
+            throw new Error('No theory of this set says how "' + left.left.args[0].name + '" of ' + rule.domain + ' behaves. Known: ' +
+                theories.map(function (item) {
+                    return item.quantities.map(function (known) { return known.name + ' of ' + known.of + ' (' + known.means + ')'; }).join(', ');
+                }).join(', ') + '.');
+        }
+        x = leanIdent(rule.variable);
+        env = {model: 'checked', vars: {}};
+        env.vars[rule.variable] = {lean: x, typeName: rule.domain};
+        if (left.right.k === 'num') {
+            // Read like the values of the model: the number 0.1 of a computer is a little more than 1/10.
+            limit = '(WebGMELean.exact (' + left.right.v + ' : Float))';
+        } else if (left.right.k === 'attr' && attributeType(left.right, env, types) === 'Float') {
+            limit = '(WebGMELean.exact ' + x + '.' + leanIdent(left.right.name) + ')';
+        } else if (left.right.k === 'attr' && attributeType(left.right, env, types) === 'Int') {
+            limit = '(' + x + '.' + leanIdent(left.right.name) + ' : Rat)';
+        } else {
+            throw new Error('The limit after <= must be a number or a number attribute of ' + rule.variable + '.');
+        }
+        binders = containedInstanceBinders(types, scopeType, rule.condition ? [{body: rule.condition}] : []).match(/\[[^\]]*\]/g) || [];
+        theory.reads.forEach(function (concept) {
+            var binder = '[_Descendants ' + scope + ' ' + leanIdent(concept) + ']';
+            if (binders.indexOf(binder) === -1) {
+                binders.push(binder);
+            }
+        });
+        function at(model) {
+            list = '(_Descendants.descendants (node := ' + leanIdent(rule.domain) + ') ' + model + ')';
+            condition = rule.condition ? translateProp(rule.condition, Object.assign({}, env, {model: model}), types, scopeType) + ' → ' : '';
+            enough = theory.name + '.' + quantity.enough + ' ' + model + ' ' + x + ' ' + limit;
+        }
+        at('checked');
+        constraint.definition = ['def ' + name + ' (checked : ' + scope + ') ' + binders.join(' ') + ' : Prop :=',
+            '  ∀ _b : ' + theory.name + '.Behavior checked, ∀ ' + x + ' ∈ ' + list + ', ' + condition,
+            '    ∀ _t, _b.flow.Within (' + theory.name + '.' + quantity.name + ' _b ' + x + ' _t) ' + limit, ''];
+        at('checkedModel');
+        constraint.theorems = [
+            'theorem ' + leanIdent(ENOUGH + constraint.name + '_holds') + ' : ∀ ' + x + ' ∈ ' + list + ', ' + condition + enough + ' := by decide +kernel',
+            '#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' + leanString(constraint.name) + ' :: ((' + list + '.filter fun ' + x +
+                ' => !decide (' + condition + enough + ')).map fun e => e._id.path)))',
+            'theorem ' + leanIdent(constraint.name + '_holds') + ' : ' + name + ' checkedModel := fun _b ' + x + ' _in' + (rule.condition ? ' _if' : '') + ' => ' +
+                theory.name + '.' + quantity.law + ' _b ' + Object.keys(theory.conditions).map(function (item) {
+                return leanIdent(THEORY + theory.name + '_' + item + '_holds');
+            }).join(' ') + ' ' + x + ' _in _ (' + leanIdent(ENOUGH + constraint.name + '_holds') + ' ' + x + ' _in' + (rule.condition ? ' _if' : '') + ')',
+            ''
+        ];
+        return {
+            constraint: constraint.name, theory: theory.name, about: theory.about,
+            needs: Object.keys(theory.conditions).map(function (item) {
+                return {theorem: THEORY + theory.name + '_' + item + '_holds', text: 'It must be that ' + theory.conditions[item] + '.'};
+            }).concat({theorem: ENOUGH + constraint.name + '_holds', text: quantity.otherwise.charAt(0).toUpperCase() + quantity.otherwise.slice(1) + '.', where: true})
+        };
+    }
+
+    function theoryConditions(theory) {
+        return Object.keys(theory.conditions).map(function (item) {
+            return 'theorem ' + leanIdent(THEORY + theory.name + '_' + item + '_holds') + ' : ' + theory.name + '.' + item + ' checkedModel := by decide +kernel';
+        }).concat('');
+    }
+
     function buildProgram(options) {
         var domainSource = String(options && options.domainSource || '');
         var scopeType = options && options.scopeType || '';
@@ -1928,6 +2073,9 @@
         var libraryImport;
         var general = [];
         var offending = [];
+        var theories = [];
+        var reads = [];
+        var always = [];
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -1943,8 +2091,14 @@
         try {
             var nodesById = {};
             var parentOf = {};
+            theories = applyTheories(parsed, options.theories, types, scopeType).filter(function () {
+                return parsed.constraints.some(isAlways);
+            });
+            theories.forEach(function (theory) {
+                reads = reads.concat(theory.reads.filter(function (name) { return reads.indexOf(name) === -1; }));
+            });
             if (options.constraintsOnly) {
-                nodes = readableNodes(nodes, rootId, parsed.constraints, types);
+                nodes = readableNodes(nodes, rootId, parsed.constraints, types, reads);
                 modelBody.push('-- Only the nodes that the constraints can read. META rules are not checked here.');
                 modelBody.push('');
             }
@@ -1976,6 +2130,9 @@
             modelBody.push(emitContained(scopeType, types, nodes, rootId, readers));
             below = belowTypes(parsed.constraints);
             descendantsUsed = descendantTypes(parsed.constraints);
+            descendantsUsed = descendantsUsed.concat(reads.filter(function (name) {
+                return descendantsUsed.indexOf(name) === -1;
+            }));
             descendantsUsed = descendantsUsed.concat(below.filter(function (name) {
                 return descendantsUsed.indexOf(name) === -1;
             }));
@@ -1993,7 +2150,17 @@
                 });
             }
             env = {model: 'checked', vars: {}};
+            theories.forEach(function (theory) {
+                constraintDefs.push(theory.source.trim(), '');
+                theorems = theorems.concat(theoryConditions(theory));
+            });
             (parsed.constraints || []).forEach(function (constraint) {
+                if (isAlways(constraint)) {
+                    always.push(alwaysRule(constraint, theories, types, scopeType));
+                    constraintDefs = constraintDefs.concat(constraint.definition);
+                    theorems = theorems.concat(constraint.theorems);
+                    return;
+                }
                 var expr = translateProp(constraint.body, env, types, scopeType);
                 var binders = containedInstanceBinders(types, scopeType, [constraint]);
                 var params = ' (checked : ' + leanIdent(scopeType) + ')' + (binders ? ' ' + binders : '');
@@ -2026,7 +2193,7 @@
         }
 
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
-        library = (supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
+        library = (theories.length ? ['Always'] : []).concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
         libraryImport = library.map(function (name) { return 'import WebGMELean.' + name + '\n'; }).join('');
         return {
             ok: true,
@@ -2049,6 +2216,8 @@
                 'namespace ' + namespace + '\n\n' +
                 modelBody.concat(theorems).join('\n') +
                 '\nend ' + namespace + '\n',
+            // Rules with `always`: the theory, and the theorems about the model that each rests on.
+            always: always,
             // Per constraint, the Lean terms that list the elements which break it.
             offending: offending,
             // What the constraints amount to for every model. Names no model: changes with the constraint text.
@@ -2149,7 +2318,7 @@
             if (!current || !line.trim() || /^\s*\/\//.test(line) || /^\s*constraintset\b/.test(line)) {
                 return;
             }
-            if (/^\s*(constraint|define)\b/.test(line)) {
+            if (/^\s*(constraint|define|uses)\b/.test(line)) {
                 current = null;
                 return;
             }
@@ -2310,6 +2479,17 @@
             }
             return term;
         }
+        function conditionText(stem) {
+            var found = '';
+            (options.always || []).forEach(function (rule) {
+                rule.needs.forEach(function (need) {
+                    if (need.theorem === stem + '_holds') {
+                        found = (found ? found.split(' is not shown')[0] + ', ' : '') + rule.constraint + ' is not shown. ' + need.text;
+                    }
+                });
+            });
+            return found;
+        }
         function describeTheorem(theorem) {
             var stem = theorem.endsWith('_holds') ? theorem.slice(0, -'_holds'.length) : theorem;
             var section = null;
@@ -2323,6 +2503,9 @@
             });
             if (generatorCheck(stem)) {
                 return {kind: 'program', name: stem, body: '', detail: generatorCheck(stem)};
+            }
+            if (aboutBehavior(stem)) {
+                return {kind: 'condition', name: stem, body: '', detail: conditionText(stem)};
             }
             if (section) {
                 return {
@@ -2414,7 +2597,7 @@
             }).map(function (section) { return section.name; }),
             metaChecked: decls.filter(function (decl) {
                 return decl.kind === 'theorem' && decl.name.charAt(0) === '_' &&
-                    !generatorCheck(decl.name);
+                    !generatorCheck(decl.name) && !aboutBehavior(decl.name);
             }).length,
             unchecked: sections.filter(function (section) {
                 var theorem = section.name + '_holds';
@@ -2440,6 +2623,35 @@
      * @param {object} options - source (model module), log, text, nodes, rootId, and finished:
      *   true when Lean ran on the model module to the end.
      */
+    function aboutBehavior(stem) {
+        return stem.indexOf(THEORY) === 0 || stem.indexOf(ENOUGH) === 0;
+    }
+
+    /**
+     * A rule with `always` is shown when Lean accepts it and everything it rests on: Lean takes a theorem that uses a refused one
+     * without a word. When a condition fails, the rule is not broken. It is not shown, since the theory says nothing then.
+     */
+    function noteAlways(options, theorems) {
+        var byName = {};
+        theorems.forEach(function (theorem) { byName[theorem.name] = theorem; });
+        (options.always || []).forEach(function (rule) {
+            var theorem = byName[rule.constraint + '_holds'];
+            var missing = rule.needs.filter(function (need) { return !byName[need.theorem] || byName[need.theorem].status !== 'proved'; });
+            var refuted = missing.filter(function (need) { return byName[need.theorem] && byName[need.theorem].status === 'failed'; });
+            if (!theorem) {
+                return;
+            }
+            theorem.always = {theory: rule.theory, about: rule.about};
+            if (!missing.length) {
+                return;
+            }
+            theorem.status = refuted.length && theorem.status !== 'unknown' ? 'not-shown' : 'unknown';
+            theorem.message = refuted.map(function (need) { return need.text; }).join(' ') || 'Lean did not settle what the rule rests on.';
+            theorem.unshownAt = refuted.some(function (need) { return need.where; }) ?
+                offendingNodes(options.log, rule.constraint, options.nodes) : [];
+        });
+    }
+
     function theoremResults(options) {
         var decls = declarations(options.source);
         var sections = constraintSections(options.text);
@@ -2498,6 +2710,10 @@
                 result.kind = 'generator';
                 return result;
             }
+            if (aboutBehavior(stem)) {
+                result.kind = 'condition';
+                return result;
+            }
             if (section) {
                 result.kind = 'constraint';
                 result.statement = section.lines.join(' ');
@@ -2519,9 +2735,13 @@
             }
             return result;
         });
+        noteAlways(options, theorems);
         // With nothing shown to fail and something left open, there is no verdict.
         if (!broken && !theorems.some(function (item) { return item.status === 'failed'; })) {
-            broken = Object.keys(open).map(function (name) { return open[name]; }).filter(Boolean)[0] || '';
+            broken = Object.keys(open).map(function (name) { return open[name]; }).filter(Boolean)[0] ||
+                theorems.filter(function (item) { return item.status === 'not-shown'; }).map(function (item) {
+                    return 'Not shown: ' + item.name.replace(/_holds$/, '') + '. ' + item.message;
+                })[0] || '';
         }
         return {
             status: broken ? 'error' : Object.keys(errors).length ? 'failed' : 'passed',
@@ -2579,8 +2799,15 @@
             var match = new RegExp('^theorem (' + LEAN_NAME + ') : (.*) := by decide$').exec(line);
             var name = match && match[1].replace(/^«|»$/g, '');
             var stem = match && name.replace(/_holds$/, '');
+            var behavior = new RegExp('^theorem (' + LEAN_NAME + ') : ').exec(line);
             if (line.indexOf('#eval IO.println (" ".intercalate (' + leanString(OFFENDING)) === 0) {
                 return null;
+            }
+            behavior = behavior && unquote(behavior[1]);
+            if (behavior && status[behavior] !== 'proved' && (aboutBehavior(behavior) || (program.always || []).some(function (rule) {
+                return rule.constraint + '_holds' === behavior;
+            }))) {
+                return '-- Not shown: ' + behavior.replace(/_holds$/, '') + '.';
             }
             if (!match || generatorCheck(stem)) {
                 return line;
@@ -2677,6 +2904,7 @@
     function invalidRules(options, program, log) {
         var errors = {};
         var header = (/^\s*constraintset\b.*$/m.exec(options.text || '') || [''])[0];
+        header = [header].concat((options.text || '').match(/^[ \t]*uses[ \t]+\w+[ \t]*\r?$/gm) || []).join('\n');
         var decls;
         if (!program || !program.ok) {
             constraintSections(options.text).forEach(function (rule) {

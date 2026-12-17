@@ -129,7 +129,7 @@ define([
             tokenPostfix: '.constraint',
             keywords: [
                 'constraintset', 'constraint', 'for', 'define',
-                'forall', 'exists', 'in', 'where',
+                'forall', 'exists', 'in', 'where', 'always', 'uses',
                 'implies', 'and', 'or', 'not',
                 'true', 'false', 'null'
             ],
@@ -1119,7 +1119,7 @@ define([
     };
 
     var RESULT_CLASS = {
-        holds: 'lean-nl-ok', broken: 'lean-nl-error', invalid: 'lean-nl-error', 'no-verdict': 'lean-nl-warning'
+        holds: 'lean-nl-ok', broken: 'lean-nl-error', invalid: 'lean-nl-error', 'not-shown': 'lean-nl-warning', 'no-verdict': 'lean-nl-warning'
     };
     var SHOWN = 10;
 

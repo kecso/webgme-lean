@@ -18,7 +18,7 @@ export const monarchLanguage = {
 
   keywords: [
     'constraintset', 'constraint', 'for', 'define',
-    'forall', 'exists', 'in', 'where',
+    'forall', 'exists', 'in', 'where', 'always', 'uses',
     'implies', 'and', 'or', 'not',
     'true', 'false', 'null'
   ],

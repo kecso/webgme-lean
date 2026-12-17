@@ -3,6 +3,7 @@
  *
  *   holds       the model satisfies the rule
  *   broken      the model does not satisfy it; brokenBy names the elements
+ *   not-shown   a rule with `always` whose theory does not settle this model; the rule may still be true
  *   invalid     the rule cannot be put into Lean, or Lean refuses it; nothing is said about the model
  *   no-verdict  Lean did not settle it; the model may be right or wrong
  *
@@ -27,7 +28,8 @@
     function label(item) {
         var count = (item.brokenBy || []).length;
         switch (item.verdict) {
-        case 'holds': return 'Holds';
+        case 'holds': return item.always ? 'Always holds' : 'Holds';
+        case 'not-shown': return 'Not shown';
         case 'broken': return count ? 'Broken at ' + count + (count === 1 ? ' element' : ' elements') : 'Broken';
         case 'invalid': return 'Not a valid rule';
         default: return 'No verdict';
@@ -50,7 +52,7 @@
      * @returns {{name, verdict, label, rule, detail, brokenBy, meanings, toolError}[]}
      */
     function ofEvidence(evidence) {
-        var verdicts = {proved: 'holds', failed: 'broken'};
+        var verdicts = {proved: 'holds', failed: 'broken', 'not-shown': 'not-shown'};
         return withGeneral((evidence.theorems || []).filter(function (theorem) {
             return theorem.kind === 'constraint';
         }).map(function (theorem) {
@@ -59,10 +61,14 @@
                 name: theorem.name.replace(/_holds$/, ''),
                 verdict: verdict,
                 rule: theorem.statement || '',
-                detail: verdict === 'no-verdict' ? theorem.message || evidence.error || 'Lean did not finish.' :
+                always: !!theorem.always,
+                detail: verdict === 'not-shown' ? 'This does not say that the rule is broken. ' + theorem.message :
+                    verdict === 'holds' && theorem.always ? 'Proved for every moment from the equations of the parts, without a simulation ' +
+                        '(theory ' + theorem.always.theory + ').' :
+                    verdict === 'no-verdict' ? theorem.message || evidence.error || 'Lean did not finish.' :
                     verdict === 'broken' && evidence.proofError && !theorem.refutedBy ?
                         'Lean computed this, but a proof of it was not kept.' : '',
-                brokenBy: theorem.brokenBy || [],
+                brokenBy: theorem.brokenBy || theorem.unshownAt || [],
                 // Whether Lean accepted a proof of this verdict (Check.lean or Verdict.lean of the run record).
                 proved: verdict === 'holds' || !!theorem.refutedBy
             };

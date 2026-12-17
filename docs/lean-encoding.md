@@ -240,13 +240,14 @@ trusted, like the node values themselves. Rules that read `.children` are refuse
 
 ## What a result says
 
-"Failed" alone does not say what is at fault, so each rule gets one of four labels (`src/common/verdicts.js`),
+"Failed" alone does not say what is at fault, so each rule gets one of these labels (`src/common/verdicts.js`),
 the same in the Constraint Manager and on the evidence page:
 
 | Label | What happened | What to look at |
 | --- | --- | --- |
 | Holds | Lean proved the check theorem, `X checkedModel` | |
 | Broken at *n* elements | Lean worked the rule out as false for this model | the model |
+| Always holds, Not shown | for rules about behavior, see [always.md](always.md) | |
 | Not a valid rule | the rule cannot be put into Lean, or Lean refuses it; the other rules are then not checked | the rule |
 | No verdict | Lean did not settle it, or did not finish | the size of the model, or the rule's form |
 

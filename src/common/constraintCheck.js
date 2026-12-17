@@ -234,12 +234,17 @@ Parser.prototype.parseDocument = function () {
     var defines = [];
     var constraints = [];
     var scope = '';
+    var uses = [];
     while (!this.at('eof')) {
         if (this.at('constraintset')) {
             this.next();
             this.expect('ident');
             this.expect('for');
             scope = this.expect('ident').v;
+        } else if (this.at('ident') && this.peek().v === 'uses') {
+            // `uses PassiveCircuits`: a theory of how the models behave, for rules with `always`.
+            this.next();
+            uses.push(this.expect('ident').v);
         } else if (this.at('define')) {
             defines.push(this.parseDefine());
         } else if (this.at('constraint')) {
@@ -250,7 +255,7 @@ Parser.prototype.parseDocument = function () {
                 (found.v || found.k) + '".');
         }
     }
-    return {scope: scope, defines: defines, constraints: constraints};
+    return {scope: scope, uses: uses, defines: defines, constraints: constraints};
 };
 
 Parser.prototype.parseDefine = function () {
@@ -288,6 +293,11 @@ Parser.prototype.parseConstraint = function () {
 Parser.prototype.parseExpr = function () {
     if (this.at('forall') || this.at('exists') || this.atOne()) {
         return this.parseQuantifier();
+    }
+    // `always P`: P at every moment. Not a reserved word: a name is never followed by another name or a bracket here.
+    if (this.at('ident') && this.peek().v === 'always' && ['ident', '(', 'num'].indexOf(this.tokens[this.pos + 1].k) !== -1) {
+        this.next();
+        return {k: 'always', body: this.parseImplies()};
     }
     return this.parseImplies();
 };
