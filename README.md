@@ -20,10 +20,8 @@ flowchart TB
   end
   text["A sentence in plain English"] -. "language model, optional" .-> rules
 
-  subgraph server["WebGME server"]
-    generate["CheckWithLean generates Lean code"]
-    lean{{"Lean 4 checks the proofs"}}
-  end
+  generate["CheckWithLean plugin: generates Lean code"]
+  lean{{"Lean 4 checks the proofs"}}
 
   meta & model & rules --> generate
   theory["Equations of the language, optional"] -.-> generate
