@@ -109,6 +109,13 @@ theorem sum_ends {β : Type} (a b : α → β) (f : β → K) (l : List α) : su
   | nil => rfl
   | cons x rest ih => rw [List.flatMap_cons, sum_append, ih]; simp only [sum, List.foldr]; grind
 
+theorem sum_filter (p : α → Bool) (f : α → K) (l : List α) : sum l (fun x => if p x then f x else 0) = sum (l.filter p) f := by
+  induction l with
+  | nil => rfl
+  | cons x rest ih =>
+    simp only [sum, List.foldr, List.filter_cons] at *; rw [ih]
+    cases p x <;> simp only [List.foldr, ite_true, Bool.false_eq_true, ite_false] <;> grind
+
 theorem sum_zero {f : α → K} {l : List α} (h : ∀ x ∈ l, f x = 0) : sum l f = 0 := by
   induction l with
   | nil => rfl

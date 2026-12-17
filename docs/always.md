@@ -75,6 +75,7 @@ has one derivative, and that a quantity whose derivative is never positive does 
 heat). From the two equations of a connection alone, equal potentials and flows that add up to zero, it proves that all flows balance over
 the whole model and that the wiring neither creates nor loses power. A theory uses it with its own connectors. `settle` carries numbers
 along the wires: from where some parts start, it computes where everything joined to them starts.
+`group` finds the parts that can exchange energy with a given one, so that a limit does not count what the others hold.
 
 ## What has to be trusted
 

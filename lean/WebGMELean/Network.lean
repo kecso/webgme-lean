@@ -110,4 +110,27 @@ theorem settle_sound [BEq P] [LawfulBEq P] {Good : P → Rat → Prop} {wires : 
     simp only [settle]; split
     · exact h
     · exact settle_sound same rounds (spread_sound same h)
+
+/-! ## Groups: parts that exchange nothing with the others -/
+
+/-- A group of connectors; `none` is all of them. Data and not a function, so that it is computed once. -/
+abbrev Group (P : Type) := Option (List (P × Rat))
+def Group.has [BEq P] (g : Group P) (p : P) : Bool := match g with
+  | none => true
+  | some found => (found.lookup p).isSome
+
+/-- The connectors that the ties lead to from `from_`. Should the search ever miss one, then all connectors, which is never wrong. -/
+def group [BEq P] (ties : List (P × P)) (from_ : P) : Group P :=
+  let found := settle ties ties.length [(from_, 0)]
+  if (found.lookup from_).isSome && ties.all (fun t => (found.lookup t.1).isSome == (found.lookup t.2).isSome) then some found else none
+
+theorem group_start [BEq P] (ties : List (P × P)) (p : P) : (group ties p).has p = true := by
+  simp only [group]; split
+  · rename_i h; exact (Bool.and_eq_true_iff.mp h).1
+  · rfl
+
+theorem group_closed [BEq P] (ties : List (P × P)) (p : P) : ∀ t ∈ ties, (group ties p).has t.1 = (group ties p).has t.2 := by
+  intro t ht; simp only [group]; split
+  · rename_i h; exact eq_of_beq (List.all_eq_true.mp (Bool.and_eq_true_iff.mp h).2 t ht)
+  · rfl
 end WebGMELean
