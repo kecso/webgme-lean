@@ -5,7 +5,7 @@ An argument is a set of numbered items and arrows "x is supported by y". Some it
 This file says what it means for an item to be supported, gives a procedure that settles it, and
 proves two things that hold for every argument:
 
-* `within_iff_supported`: the procedure is right, in both directions. A check that fails is therefore
+* `supported_iff_bit`: the procedure is right, in both directions. A check that fails is therefore
   also a fact about the model, not a limit of the procedure.
 * `supported_iff`: an item is supported exactly when nothing at or below it is left undeveloped and no
   chain of arrows at or below it runs in a circle.
@@ -237,8 +237,122 @@ theorem within_iff_supported {x : Nat} : a.within a.enough x = true ↔ a.Suppor
       have ⟨_, yes⟩ := within_of_supported (all_below y arrow)
       exact target_in_time (mem_targets arrow) yes
 
+/-! ## The same, for all items at once
+
+`within` starts over for every item, which is too slow for thousands of them. Here the supported items are one number with a
+bit for each, and it grows in rounds: an item joins when everything below it has joined. The kernel works on such
+numbers directly, so a round costs one pass over the arrows. -/
+
+section AllAtOnce
+variable (a : Argument)
+
+/-- The set of the numbers f gives, one bit each, for up to 2 ^ depth items; and the items left over.
+Halving keeps the nesting shallow. -/
+def gather {α : Type} (f : α → Nat) : Nat → List α → Nat × List α
+  | 0, [] => (0, [])
+  | 0, x :: rest => (f x, rest)
+  | depth + 1, items =>
+    match gather f depth items with
+    | (left, rest) => match gather f depth rest with
+      | (right, rest') => (left ||| right, rest')
+
+def bits {α : Type} (f : α → Nat) (items : List α) : Nat := (gather f (items.length.log2 + 1) items).1
+
+theorem gather_spec {α : Type} (f : α → Nat) (i : Nat) : ∀ (depth : Nat) (items : List α),
+    ((gather f depth items).1.testBit i = true ↔ ∃ x ∈ items.take (2 ^ depth), (f x).testBit i = true) ∧
+    (gather f depth items).2 = items.drop (2 ^ depth)
+  | 0, [] => by simp [gather]
+  | 0, x :: rest => by simp [gather]
+  | depth + 1, items => by
+    have one := gather_spec f i depth items
+    have two := gather_spec f i depth (gather f depth items).2
+    simp only [gather]
+    constructor
+    · rw [Nat.testBit_or, Bool.or_eq_true, one.1, two.1, one.2, Nat.pow_succ, Nat.mul_two, List.take_add]
+      simp only [List.mem_append, or_and_right, exists_or]
+    · rw [two.2, one.2, List.drop_drop, Nat.pow_succ, Nat.mul_two]
+
+theorem bits_spec {α : Type} (f : α → Nat) (items : List α) (i : Nat) :
+    (bits f items).testBit i = true ↔ ∃ x ∈ items, (f x).testBit i = true := by
+  have h := (gather_spec f i (items.length.log2 + 1) items).1
+  rwa [List.take_of_length_le (Nat.le_of_lt Nat.lt_log2_self)] at h
+
+/-- The developed items. -/
+def developed : Nat := bits (fun x => 1 <<< x) a.evidence ||| bits (fun arrow => 1 <<< arrow.1) a.arrows
+
+/-- The items with something below them that is not in the set. -/
+def openItems (set : Nat) : Nat := bits (fun arrow => bif set.testBit arrow.2 then 0 else 1 <<< arrow.1) a.arrows
+
+/-- One round: the developed items with everything below them in the set. -/
+def round (dev set : Nat) : Nat := dev ^^^ (dev &&& a.openItems set)
+
+theorem bit_iff {x i : Nat} : (1 <<< x).testBit i = true ↔ x = i := by
+  rw [Nat.one_shiftLeft, Nat.testBit_two_pow]; simp
+
+theorem developed_spec {x : Nat} : a.developed.testBit x = true ↔ a.Developed x := by
+  simp only [developed, Nat.testBit_or, Bool.or_eq_true, bits_spec, bit_iff, Developed]
+  constructor
+  · rintro (⟨y, h, rfl⟩ | ⟨⟨y, z⟩, h, rfl⟩)
+    · exact .inl h
+    · exact .inr ⟨z, h⟩
+  · rintro (h | ⟨z, h⟩)
+    · exact .inl ⟨x, h, rfl⟩
+    · exact .inr ⟨(x, z), h, rfl⟩
+
+theorem openItemsspec {set x : Nat} : (a.openItems set).testBit x = true ↔ ∃ y, (x, y) ∈ a.arrows ∧ set.testBit y = false := by
+  simp only [openItems, bits_spec]
+  constructor
+  · rintro ⟨⟨z, y⟩, h, hb⟩
+    cases hy : set.testBit y with
+    | true => simp [hy] at hb
+    | false => simp only [hy, Bool.cond_false, bit_iff] at hb; subst hb; exact ⟨y, h, hy⟩
+  · rintro ⟨y, h, hy⟩
+    exact ⟨(x, y), h, by simp [hy]⟩
+
+theorem round_spec {set x : Nat} : (a.round a.developed set).testBit x = true ↔
+    a.Developed x ∧ ∀ y, (x, y) ∈ a.arrows → set.testBit y = true := by
+  rw [← developed_spec]
+  have o := a.openItemsspec (set := set) (x := x)
+  simp only [round, Nat.testBit_xor, Nat.testBit_and]
+  cases hd : a.developed.testBit x <;> cases ho : (a.openItems set).testBit x <;> simp only [ho] at o ⊢ <;> simp at o ⊢
+  · intro y h
+    have := o y h; simpa using this
+  · obtain ⟨y, h, hy⟩ := o
+    exact ⟨y, h, by simp [hy]⟩
+
+/-- Rounds until nothing changes. -/
+def rounds (dev : Nat) : Nat → Nat → Nat
+  | 0, set => set
+  | fuel + 1, set => bif Nat.beq (a.round dev set) set then set else rounds dev fuel (a.round dev set)
+
+theorem rounds_sound : ∀ (fuel set : Nat), (∀ x, set.testBit x = true → a.Supported x) →
+    ∀ x, (a.rounds a.developed fuel set).testBit x = true → a.Supported x
+  | 0, _, h => h
+  | fuel + 1, set, h => by
+    unfold rounds
+    cases Nat.beq (a.round a.developed set) set with
+    | true => exact h
+    | false => exact rounds_sound fuel _ fun x hx =>
+        let ⟨dev, all⟩ := a.round_spec.mp hx; .intro dev fun y hy => h y (all y hy)
+
+def supportedSet : Nat := a.rounds a.developed (a.arrows.length + 2) 0
+
+theorem mem_of_closed {set : Nat} (closed : a.round a.developed set = set) {x : Nat} (h : a.Supported x) :
+    set.testBit x = true := by
+  induction h with
+  | intro dev _ ih => rw [← closed]; exact a.round_spec.mpr ⟨dev, ih⟩
+
+/-- The set is closed after enough rounds; checked, not proved. -/
+def settled : Bool := Nat.beq (a.round a.developed a.supportedSet) a.supportedSet
+
+theorem supported_iff_bit (h : a.settled = true) {x : Nat} : a.supportedSet.testBit x = true ↔ a.Supported x :=
+  ⟨a.rounds_sound _ _ (by simp) x, a.mem_of_closed (Nat.eq_of_beq_eq_true h)⟩
+
 instance (x : Nat) : Decidable (a.Supported x) :=
-  decidable_of_iff _ within_iff_supported
+  if h : a.settled = true then decidable_of_iff _ (a.supported_iff_bit h)
+  else decidable_of_iff _ within_iff_supported
+
+end AllAtOnce
 
 /-! ## What support amounts to -/
 
@@ -346,19 +460,21 @@ theorem supported_iff {x : Nat} :
 For messages only: nothing is proved about these, and no theorem uses them. One undeveloped claim
 leaves every claim above it unsupported, so a list of all unsupported claims hides the cause. -/
 
-/-- The items at the end of one or more arrows from x. -/
-def reached (x : Nat) : List Nat :=
-  let rec grow : Nat → List Nat → List Nat
-    | 0, seen => seen
-    | steps + 1, seen => grow steps (seen ++ (seen.flatMap a.below).filter fun y => !seen.contains y).eraseDups
-  grow a.arrows.length (a.below x).eraseDups
+/-- The set, and everything that arrows lead to from it. -/
+def spread : Nat → Nat → Nat
+  | 0, set => set
+  | fuel + 1, set =>
+    let next := set ||| bits (fun arrow => bif set.testBit arrow.1 then 1 <<< arrow.2 else 0) a.arrows
+    if next = set then set else spread fuel next
 
 /-- The unsupported items at or below `items` that are the cause: nothing below them is unsupported
-except `missing` (the end of an arrow that leads nowhere), or they lie on a circle. -/
+except `missing` (the end of an arrow that leads nowhere), or they lie on a circle. Items are numbered below `missing`. -/
 def faults (missing : Nat) (items : List Nat) : List Nat :=
-  let unsupported := fun y => !a.within a.enough y
-  ((items ++ items.flatMap a.reached).eraseDups.filter fun x => x != missing && unsupported x).filter fun x =>
-    ((a.below x).all fun y => y == missing || !unsupported y) || (a.reached x).contains x
+  let supported := a.supportedSet
+  let seen := a.spread a.arrows.length (bits (fun x => 1 <<< x) items)
+  ((List.range missing).filter fun x => seen.testBit x && !supported.testBit x).filter fun x =>
+    ((a.below x).all fun y => y == missing || supported.testBit y) ||
+      (a.spread a.arrows.length (bits (fun y => 1 <<< y) (a.below x))).testBit x
 
 end Argument
 end WebGMELean

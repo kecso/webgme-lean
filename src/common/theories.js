@@ -1,0 +1,44 @@
+/**
+ * Theories: how the models of a language behave, and what follows for every model (docs/always.md). A theory is two files,
+ * <Name>.json and <Name>.lean, in the folder `theories` of the app or in WEBGME_LEAN_THEORIES. They are read from the server only:
+ * Lean code can do anything the server can, so it never comes from a project.
+ * Used by the CheckWithLean plugin (RequireJS) and by leanDraft.js (Node).
+ */
+(function (root, factory) {
+    if (typeof module === 'object' && module && module.exports) {
+        module.exports = factory(require('fs'), require('path'), require('./constraintCheck'));
+    } else if (typeof define === 'function' && define.amd) {
+        define(['fs', 'path', './constraintCheck'], factory);
+    }
+}(this, function (fs, path, constraintCheck) {
+    'use strict';
+
+    function folders() {
+        return [process.env.WEBGME_LEAN_THEORIES, path.join(process.cwd(), 'theories')].filter(Boolean);
+    }
+
+    /** The theories that the text names with `uses`, by name. One that does not exist is left out. */
+    function forText(text) {
+        var found = {};
+        var names = [];
+        try {
+            names = constraintCheck.parseText(text).uses;
+        } catch (err) {
+            return found;       // Not valid text; the check itself says why.
+        }
+        names.filter(function (name) { return /^[A-Za-z]\w*$/.test(name); }).forEach(function (name) {
+            folders().some(function (folder) {
+                var file = path.join(folder, name);
+                if (!fs.existsSync(file + '.json') || !fs.existsSync(file + '.lean')) {
+                    return false;
+                }
+                found[name] = Object.assign(JSON.parse(fs.readFileSync(file + '.json', 'utf8')),
+                    {name: name, source: fs.readFileSync(file + '.lean', 'utf8')});
+                return true;
+            });
+        });
+        return found;
+    }
+
+    return {forText: forText};
+}));

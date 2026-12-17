@@ -148,10 +148,10 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         assert.ok(built.domainModule.indexOf('next : Option _NodeId') !== -1);
         assert.ok(built.domainModule.indexOf('def _Ref_ref_required (m : Ref) : Bool :=') !== -1);
         assert.strictEqual(built.domainModule.indexOf('_Ref_alt_required'), -1);
-        assert.ok(built.source.indexOf('_pointers := [("ref", ⟨"/elsewhere/t"⟩)]') !== -1);
+        assert.ok(built.source.indexOf('_pointers := [("ref", ⟨0x2f656c736577686572652f74⟩)]') !== -1);
         assert.ok(/def n_a_r2 : Ref := \{[^}]*ref := none/.test(built.source));
         assert.ok(/def n_a_r1 : Ref := \{[^}]*ref := \(some n_a_t\)/.test(built.source));
-        assert.ok(/def n_a_s1 : Step := \{[^}]*next := \(some ⟨"\/a\/s2"⟩\)/.test(built.source));
+        assert.ok(/def n_a_s1 : Step := \{[^}]*next := \(some ⟨0x2f612f7332⟩\)/.test(built.source));
         assert.ok(built.source.indexOf('_pointers.any fun p => p.1 == "ref"') !== -1);
         assert.ok(built.source.indexOf('.map fun _t => _t.label') !== -1);
     });

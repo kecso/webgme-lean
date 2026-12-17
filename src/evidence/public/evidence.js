@@ -61,7 +61,7 @@ function drawHistory() {
     )));
 }
 
-const MARKS = {holds: ['✓ ', 'proved'], broken: ['✗ ', 'failed'], invalid: ['! ', 'failed'], 'no-verdict': ['? ', 'queued']};
+const MARKS = {holds: ['✓ ', 'proved'], broken: ['✗ ', 'failed'], invalid: ['! ', 'failed'], 'not-shown': ['? ', 'queued'], 'no-verdict': ['? ', 'queued']};
 
 // One rule: what it says about this model, and under it what it means for every model.
 function constraintRow(item) {

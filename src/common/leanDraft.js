@@ -14,8 +14,9 @@ const path = require('path');
 const leanCheck = require('./leanCheck');
 const leanFix = require('./leanFix');
 const leanRun = require('./leanRun');
+const theories = require('./theories');
 
-const LIBRARY = ['WebGMELean.Coverage', 'WebGMELean.Argument'];
+const LIBRARY = ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always', 'WebGMELean.Network'];
 const TIMEOUT_MS = 120000;
 const building = new Map();
 let drafts = 0;
@@ -32,6 +33,7 @@ function leanReader(types, scope) {
         return leanCheck.buildProgram({
             domainSource: domainSource, scopeType: scope, types: byName, rootId: '/', constraintsImport: 'DraftRule',
             domainImport: 'DraftDomain',
+            theories: theories.forText(body),
             text: 'constraintset Draft for ' + (/^[A-Za-z_]\w*$/.test(scope) ? scope : '«' + scope + '»') + '\n' + body,
             nodes: [{id: '/', name: '', metaType: scope, attributes: {}, pointers: {}, sets: {}, children: []}]
         });

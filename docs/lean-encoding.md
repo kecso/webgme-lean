@@ -12,6 +12,10 @@ Each meta concept is one section, opened by a line such as `-- State definitions
 
 `_id` is the node's identity. `_type` is the concept the node was created as, with one constructor per concept (`cState`, `cInit`, `cFCO`). `Coe` upcasts a concept to its base. The created-as concept stays on `_type` after that upcast, so an `Init` stored where a `State` is required is still `.cInit`.
 
+## Ids
+
+A node's `_id` is its WebGME path, written as a number: the characters of the path are the bytes of the number, so `/2/k` is `0x2f322f6b`. Different paths always give different numbers, and `_NodeId.path` turns a number back into the path for messages. The kernel compares numbers at once but text character by character. With ids as text, looking up the elements took about 30 of the 37 s in the largest check of BlueROV's safety argument, and the rule itself 3 s.
+
 ## Pointers
 
 Every pointer field is `Option` of the pointer's meta target. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, holds an `_NodeId` instead of a value. A pointer with several target types is an inductive with one constructor per target.
@@ -58,7 +62,7 @@ def _StateChart_child_cardinality (m : StateChart) : Bool :=
 
 The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
 
-The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees (`if id.path < "…"`, `if i < …`) rather than one long `if … else` chain, which Lean cannot elaborate beyond a few hundred nodes. A leaf still compares the whole id, so a wrong split can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees, written as data (`_Tree`). As nested `if`s they would be copied whole by the kernel at each lookup, and memory then grows with the square of the model: a car's safety argument of 9,497 nodes passed 57 GB without an answer, and now takes 6 GB. What a lookup by id finds is compared with the node's own id, so a wrong tree can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
 
 ## Constraints
 
@@ -117,9 +121,7 @@ def RequirementIdsUnique (checked : Requirements_Model) [_Descendants Requiremen
 ```
 
 The model module supplies the instance. It numbers the nodes in the order it defines them and walks
-containment by number, because the kernel compares numbers natively but compares ids (strings) one
-character at a time. On the BlueROV requirements tree (73 nodes, 33 requirements) this took the two
-constraints from about 18 s to about 2 s.
+containment by these small numbers.
 
 ```lean
 def _kids : Nat → List Nat          -- each node's children, by number
@@ -151,14 +153,15 @@ generator error, not a model error.
 inductive Supported : Nat → Prop where
   | intro : a.Developed x → (∀ y, (x, y) ∈ a.arrows → Supported y) → Supported x
 
-theorem within_iff_supported : a.within a.enough x = true ↔ a.Supported x
+theorem supported_iff_bit (h : a.settled = true) : a.supportedSet.testBit x = true ↔ a.Supported x
 theorem supported_iff : a.Supported x ↔
     (a.Developed x ∧ ∀ y, a.Reaches x y → a.Developed y) ∧
     (¬ a.Reaches x x ∧ ∀ y, a.Reaches x y → ¬ a.Reaches y y)
 ```
 
-`within` is the procedure `decide` runs. The first theorem says it is right in both directions, so a
-failed check is a fact about the model. The second says what a supported claim amounts to: nothing at
+`supportedSet` is the procedure `decide` runs: one number with a bit for each supported item, grown in rounds until
+nothing changes (`settled`, which `decide` checks too). The first theorem says it is right in both directions, so a
+failed check is a fact about the model. If it were not settled, a slower procedure with its own theorem, `within_iff_supported`, would answer. The second says what a supported claim amounts to: nothing at
 or below it is undeveloped, and nothing at or below it is on a circle.
 
 The generated part turns the model into an `Argument`: one arrow per connection (`src` to `dst`) and
@@ -237,13 +240,14 @@ trusted, like the node values themselves. Rules that read `.children` are refuse
 
 ## What a result says
 
-"Failed" alone does not say what is at fault, so each rule gets one of four labels (`src/common/verdicts.js`),
+"Failed" alone does not say what is at fault, so each rule gets one of these labels (`src/common/verdicts.js`),
 the same in the Constraint Manager and on the evidence page:
 
 | Label | What happened | What to look at |
 | --- | --- | --- |
 | Holds | Lean proved the check theorem, `X checkedModel` | |
 | Broken at *n* elements | Lean worked the rule out as false for this model | the model |
+| Always holds, Not shown | for rules about behavior, see [always.md](always.md) | |
 | Not a valid rule | the rule cannot be put into Lean, or Lean refuses it; the other rules are then not checked | the rule |
 | No verdict | Lean did not settle it, or did not finish | the size of the model, or the rule's form |
 
@@ -253,6 +257,26 @@ generated theorem, that is a **tool error**, and the result for this model stand
 A *constraint* is the rule that a person writes. The *check theorem* (this model satisfies it) and the *general
 theorem* (what it amounts to in any model) are both generated from it, so they have no place of their own to keep
 up to date. The run record holds the same per rule in `results.json`.
+
+## The proof of a broken rule
+
+`theorem X_holds … := by decide` ends in an error when the rule is broken: Lean has worked out that it is false, but nothing is
+kept. So after a check that finds something broken, Lean runs once more on `Verdict.lean`, the same model with theorems that are true:
+
+| Theorem | Says |
+| --- | --- |
+| `X_holds` | this model satisfies X |
+| `X_broken` | this model does not satisfy X (`¬ X checkedModel`) |
+| `X_broken_at` | the elements that break X are exactly these; for `supported`, that none of these is supported |
+
+Lean accepts the whole file without an error, so one file holds every verdict, the rules of the META included. Anyone can check it again.
+`exists` and `count` have no `X_broken_at`, since no single element is at fault.
+
+- For `supported`, the places named are where the support breaks off. That each of them is unsupported is proved, that the list is
+  complete is not. An independent script found the same places on two real models.
+- The second run has its own limit of 5 minutes. If it ends early, the verdict stands and the record says that the proof is missing
+  (`proofError`; `refutedBy` and `locatedBy` name what was accepted).
+- It takes about as long as the check. On an argument of 9,497 elements it took 82 s after a check of 47 s.
 
 ## When Lean cannot settle a constraint
 

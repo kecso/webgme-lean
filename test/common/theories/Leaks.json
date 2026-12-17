@@ -1,0 +1,10 @@
+{
+  "about": "Tanks that only leak: the level never rises.",
+  "scope": "Plant",
+  "reads": ["Tank"],
+  "conditions": {"NothingFlowsIn": "no tank has a leak below zero"},
+  "quantities": [
+    {"of": "Tank", "name": "h", "means": "height of the water", "law": "height_stays", "enough": "HeightEnough",
+      "otherwise": "the tank is fuller than that at the start"}
+  ]
+}

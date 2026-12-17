@@ -17,6 +17,7 @@ define([
     'webgme-lean/leanCheck',
     'webgme-lean/leanRun',
     'webgme-lean/verdicts',
+    'webgme-lean/theories',
     'fs',
     'path'
 ], function (
@@ -28,6 +29,7 @@ define([
     leanCheck,
     leanRun,
     verdicts,
+    theories,
     fs,
     path
 ) {
@@ -228,7 +230,7 @@ define([
             return Promise.resolve([]);
         }
         key = sha256([program.domainModule, program.constraintsModule, program.generalModule].concat(
-            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean'].map(function (file) {
+            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean', 'WebGMELean/Always.lean', 'WebGMELean/Network.lean'].map(function (file) {
                 return fs.readFileSync(path.join(leanDir, file), 'utf8');
             })).join('\n'));
         try {
@@ -240,7 +242,7 @@ define([
             return Promise.resolve(stored.results);
         }
         writeIfChanged(generalPath, program.generalModule);
-        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument'], leanDir).then(function () {
+        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always', 'WebGMELean.Network'], leanDir).then(function () {
             return runCommand(['lake', 'env', 'lean', generalPath], leanDir);
         }).then(function (lean) {
             var results = leanCheck.generalResults(program, lean.stdout);
@@ -249,6 +251,26 @@ define([
                 fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
             }
             return results;
+        });
+    }
+
+    /**
+     * After a check that found something broken: the same model with every verdict as a theorem that Lean accepts
+     * (leanCheck.verdictModule). It has a longer time limit of its own, and the verdicts stand whatever comes of it.
+     */
+    function runVerdict(program, results, output, leanDir) {
+        var source = leanCheck.verdictModule(program, results, output);
+        var verdictPath = path.join(leanDir, 'Generated', 'Verdict.lean');
+        if (!source) {
+            return Promise.resolve(null);
+        }
+        writeIfChanged(verdictPath, source);
+        return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', verdictPath], leanDir, 300000).then(function (lean) {
+            return {
+                source: source,
+                error: leanCheck.noteProofs({results: results, source: source,
+                    log: (lean.stderr || '') + '\n' + (lean.stdout || ''), finished: lean.code === 0 || lean.code === 1})
+            };
         });
     }
 
@@ -335,7 +357,7 @@ define([
         return 'All checks passed.';
     }
 
-    function summarizeResult(settings, diagnosis, text, nodes, rootId) {
+    function summarizeResult(settings, diagnosis, verdicts, text, nodes, rootId) {
         var headers;
         var controller;
         var timer;
@@ -350,12 +372,10 @@ define([
             'Constraints:',
             text || '',
             '',
-            diagnosis.ok ? 'Result: every checked constraint holds.' : 'Result: the check failed.',
-            resultText(diagnosis)
-        ];
-        if (diagnosis.unchecked && diagnosis.unchecked.length) {
-            prompt.push('Not checked, because the first failure stopped the run: ' + diagnosis.unchecked.join(', '));
-        }
+            'Result, rule by rule:'
+        ].concat(verdicts.map(function (item) {
+            return item.name + ': ' + item.label + '. ' + item.detail;
+        }), '', 'Messages:', resultText(diagnosis));
         headers = {'Content-Type': 'application/json'};
         if (settings.apiKey) {
             headers.Authorization = 'Bearer ' + settings.apiKey;
@@ -568,6 +588,7 @@ define([
                     rootId: rootPath,
                     nodes: described,
                     text: text,
+                    theories: theories.forText(text),
                     constraintsOnly: !!config.constraintsOnly,
                     types: indexTypes(dsl.typeDefinitions)
                 };
@@ -576,7 +597,7 @@ define([
                 callback(buildErr, self.result);
                 return;
             }
-            function runFiles() {
+            function runFiles(verdict) {
                 var files = {
                     'constraints.txt': text,
                     'model.json': JSON.stringify(described, null, 2)
@@ -589,6 +610,9 @@ define([
                 }
                 if (program && program.modelModule) {
                     files['Check.lean'] = program.modelModule;
+                }
+                if (verdict) {
+                    files['Verdict.lean'] = verdict.source;
                 }
                 if (program && program.generalModule) {
                     files['General.lean'] = program.generalModule;
@@ -623,8 +647,8 @@ define([
                 return results;
             }
 
-            function publish(logText, report, evidence, results) {
-                var files = runFiles();
+            function publish(logText, report, evidence, results, verdict) {
+                var files = runFiles(verdict);
                 files['results.json'] = JSON.stringify(results, null, 2);
                 if (evidence) {
                     files['evidence.json'] = JSON.stringify(evidence, null, 2);
@@ -676,18 +700,27 @@ define([
 
             var startedAt = new Date();
 
-            function evidenceOf(lean, output) {
-                var key = inputKey(program, leanDir);
-                var results = leanCheck.theoremResults({
+            function outputOf(lean) {
+                return (lean.stderr || '') + '\n' + (lean.stdout || '');
+            }
+
+            function theoremsOf(lean) {
+                return leanCheck.theoremResults({
                     source: program.modelModule,
-                    log: output,
+                    log: outputOf(lean),
                     text: text,
+                    always: program.always,
                     nodes: described,
                     rootId: rootPath,
                     exitCode: lean.code,
                     // A null code means Lean was stopped by the time limit.
                     finished: lean.modelChecked && (lean.code === 0 || lean.code === 1)
                 });
+            }
+
+            function evidenceOf(lean) {
+                var key = inputKey(program, leanDir);
+                var results = lean.results;
                 return {
                     format: 1,
                     projectId: self.projectId,
@@ -708,7 +741,10 @@ define([
                     theorems: results.theorems,
                     general: lean.general,
                     startedAt: startedAt.toISOString(),
-                    seconds: (Date.now() - startedAt.getTime()) / 1000
+                    seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
+                    // Broken rules only: how long the proofs that they are broken took, and what is missing.
+                    proofSeconds: lean.verdict ? (lean.provedAt - lean.checkedAt) / 1000 : 0,
+                    proofError: lean.verdict ? lean.verdict.error : ''
                 };
             }
 
@@ -717,12 +753,15 @@ define([
                 return runIncrementalCheck(program, leanDir).then(function (lean) {
                     // Without built constraints there is nothing to state the theorems about.
                     return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
-                        return Object.assign(lean, {general: general});
+                        Object.assign(lean, {general: general, results: theoremsOf(lean), checkedAt: Date.now()});
+                        return runVerdict(program, lean.results, outputOf(lean), leanDir);
+                    }).then(function (verdict) {
+                        return Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
                     });
                 });
             }).then(function (lean) {
-                var output = (lean.stderr || '') + '\n' + (lean.stdout || '');
-                var evidence = evidenceOf(lean, output);
+                var output = outputOf(lean);
+                var evidence = evidenceOf(lean);
                 var invalid = lean.modelChecked ? {} : leanCheck.invalidRules(buildOptions, program, output);
                 var names = Object.keys(invalid);
                 var diagnosis;
@@ -736,11 +775,12 @@ define([
                     source: program.modelModule,
                     log: output,
                     text: text,
+                    always: program.always,
                     nodes: described,
                     rootId: rootPath,
                     ok: lean.code === 0
                 });
-                function reportMessages(summary) {
+                function reportMessages() {
                     if (lean.code === 127) {
                         self.createMessage(
                             self.activeNode,
@@ -753,9 +793,8 @@ define([
                         reportInvalid(invalid);
                         return;
                     }
-                    if (summary) {
-                        self.createMessage(self.activeNode, summary, lean.code === 0 ? 'info' : 'error');
-                    } else if (lean.code === 0) {
+                    // Only what Lean found. The words of the language model are in the results, marked as such.
+                    if (lean.code === 0) {
                         self.createMessage(self.activeNode, resultText(diagnosis), 'info');
                     } else {
                         (diagnosis.failures || []).forEach(function (failure) {
@@ -773,9 +812,10 @@ define([
                         (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                             ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
                 }
-                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length
+                // No words of the language model on rules with `always`: it was seen to invent causes for "Not shown".
+                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length || (program.always || []).length
                     ? Promise.resolve('')
-                    : summarizeResult(llmSettings(self.gmeConfig), diagnosis, text, described, rootPath);
+                    : summarizeResult(llmSettings(self.gmeConfig), diagnosis, resultsOf(evidence, invalid).constraints, text, described, rootPath);
                 return summaryPromise.then(function (summary) {
                     publish(leanLog({
                         code: lean.code,
@@ -785,9 +825,10 @@ define([
                         stdout: lean.stdout,
                         stderr: lean.stderr
                     }), function () {
-                        reportMessages(summary);
+                        reportMessages();
                     }, evidence, resultsOf(evidence, invalid,
-                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary));
+                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary),
+                        lean.verdict);
                 });
             }).catch(function (runErr) {
                 callback(runErr, self.result);

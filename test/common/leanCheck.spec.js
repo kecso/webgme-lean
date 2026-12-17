@@ -11,8 +11,11 @@ var domain = [
     'namespace Demo',
     '',
     'structure _NodeId where',
-    '  path : String',
+    '  key : Nat',
     '  deriving DecidableEq, Repr',
+    '',
+    'def _NodeId.path (id : _NodeId) : String :=',
+    '  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))',
     '',
     'class _Contained (parent child : Type) where',
     '  children : parent → List child',
@@ -169,8 +172,8 @@ describe('leanCheck', function () {
         var program = programFor(1);
         assert.strictEqual(program.ok, true, program.error);
         assert.ok(program.source.indexOf('def checkedModel : Box :=') !== -1);
-        assert.ok(program.source.indexOf('_parent := some ⟨"/box"⟩') !== -1);
-        assert.ok(program.source.indexOf('_containment := [⟨"/item0"⟩]') !== -1);
+        assert.ok(program.source.indexOf('_parent := some ⟨0x2f626f78⟩') !== -1);
+        assert.ok(program.source.indexOf('_containment := [⟨0x2f6974656d30⟩]') !== -1);
         assert.ok(program.source.indexOf('theorem ExactlyOne_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_child_type_holds') !== -1);
@@ -294,6 +297,44 @@ describe('leanCheck', function () {
         assert.strictEqual(diagnosis.failures[0].name, 'ExactlyOne');
         assert.match(diagnosis.failures[0].detail, /ExactlyOne does not hold/);
         assert.match(diagnosis.failures[0].detail, /count\(Item\) == 1/);
+    });
+
+    it('proves that a broken rule is broken, and where', function () {
+        var rules = 'constraintset Things for Box\nconstraint One [error]\ncount(Item) == 1\n' +
+            'constraint Different [error]\nunique(Item, name)\nconstraint NoTwo [error]\nforall i in Item: i.name != "two"\n' +
+            'constraint Two [error]\ncount(Item) == 2';
+        var program = programFor(2, rules);
+        var nodes = box(2);
+        var results;
+        var first;
+        function failed() {
+            return results.theorems.filter(function (item) { return item.status === 'failed'; });
+        }
+        return runLean(program.source).then(function (run) {
+            first = run;
+            results = leanCheck.theoremResults({source: program.source, log: run.output, text: rules, nodes: nodes,
+                rootId: '/box', exitCode: run.code, finished: true});
+            assert.ok(failed().length > 0, run.output);
+            return runLean(leanCheck.verdictModule(program, results, run.output, program.source));
+        }).then(function (run) {
+            var source = leanCheck.verdictModule(program, results, first.output, program.source);
+            assert.strictEqual(run.code, 0, run.output);
+            assert.match(source, /theorem One_broken : ¬ \(One checkedModel\)/);
+            assert.match(source, /theorem Two_holds : Two checkedModel := by decide/);
+            assert.strictEqual(leanCheck.noteProofs({results: results, source: source, log: run.output, finished: true}), '');
+            failed().forEach(function (item) { assert.ok(item.refutedBy, item.name); });
+            // A time limit, or a proof that Lean refuses, is said and not recorded as a proof.
+            failed().forEach(function (item) { delete item.refutedBy; });
+            assert.match(leanCheck.noteProofs({results: results, source: source, log: '', finished: false}), /did not finish/);
+            assert.ok(failed().every(function (item) { return !item.refutedBy; }));
+            var line = source.split('\n').findIndex(function (entry) { return entry.indexOf('theorem One_broken ') === 0; }) + 1;
+            assert.strictEqual(leanCheck.noteProofs({results: results, source: source, finished: true,
+                log: '/x/Verdict.lean:' + line + ':4: error: no'}), 'Lean did not accept One_broken.');
+        });
+    });
+
+    it('says nothing more when every rule holds', function () {
+        assert.strictEqual(leanCheck.verdictModule(programFor(1), {status: 'passed', theorems: []}, ''), '');
     });
 
     // Runs Lean on two items and reads the result of each constraint.
@@ -579,7 +620,7 @@ describe('leanCheck descendants and unique', function () {
 
     it('fails the child-table check when a child number points at the wrong node', function () {
         var program = nestedProgram(['k1', 'k2', 'k3']);
-        var table = /def _kids : Nat → List Nat\n  \| i =>\n    if i == (\d+) then \[(\d+), (\d+)\]/.exec(program.source);
+        var table = /def _kidsTree [^\n]*\n[^\n]*\.node (\d+) \[(\d+), (\d+)\]/.exec(program.source);
         var swapped;
         needsLean.call(this);
         assert.ok(table, 'expected a _kids table in the generated program');
@@ -592,8 +633,24 @@ describe('leanCheck descendants and unique', function () {
         });
     });
 
+    it('writes a path as a number that Lean can read back, and refuses one it cannot write', function () {
+        var nodes = nestedBox(['k1', 'k2', 'k3']);
+        var options = {domainSource: nestedDomain, scopeType: 'Box', rootId: '/box', nodes: nodes,
+            text: nestedText, types: nestedTypes};
+        var program = leanCheck.buildProgram(options);
+        assert.strictEqual(program.ok, true, program.error);
+        nodes.push({id: '/box/é', name: 'x', metaType: 'Item', children: [], attributes: {key: 'k'}, pointers: {}, sets: {}});
+        nodes[0].children.push('/box/é');
+        assert.strictEqual(leanCheck.buildProgram(options).ok, false);
+        needsLean.call(this);
+        return runLean(program.source.replace(/end Demo\s*$/, 'example : checkedModel._id.path = "/box" := by decide\n' +
+            'example : (_fco 1)._id.path = "' + nodes[1].id + '" := by decide\nend Demo\n')).then(function (result) {
+            assert.strictEqual(result.code, 0, result.output);
+        });
+    });
+
     it('finds every node when the model is large enough to split its lookups', function () {
-        // 40 items: the id lookups split on string order (/box/sub/i1 < /box/sub/i10 < /box/sub/i2)
+        // 40 items: the id lookups split on the order of their numbers (/box/sub/i1 < /box/sub/i2 < /box/sub/i10)
         // and the numbered ones on number order; a wrong split would drop an item.
         var nodes = nestedBox(['k1', 'k2', 'k3']);
         var i;
@@ -612,8 +669,6 @@ describe('leanCheck descendants and unique', function () {
             types: nestedTypes
         });
         assert.strictEqual(program.ok, true, program.error);
-        assert.ok(program.source.indexOf('if id.path < "') !== -1);
-        assert.ok(program.source.indexOf('if i < ') !== -1);
         needsLean.call(this);
         return runLean(program.source).then(function (result) {
             assert.strictEqual(result.code, 0, result.output);

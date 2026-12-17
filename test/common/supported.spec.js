@@ -80,6 +80,20 @@ function build(nodes, rule) {
     });
 }
 
+// Every broken rule has a proof that it is broken, and Lean accepts the whole file.
+function prove(program, results, log, file) {
+    var source = leanCheck.verdictModule(program, results, log, program.source);
+    var run;
+    fs.writeFileSync(file, source);
+    run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
+    assert.strictEqual(run.status, 0, run.stdout + run.stderr);
+    assert.strictEqual(leanCheck.noteProofs({results: results, source: source, log: run.stdout + run.stderr, finished: true}), '');
+    results.theorems.filter(function (item) { return item.name === 'Backed_holds'; }).forEach(function (item) {
+        assert.strictEqual(item.refutedBy, 'Backed_broken');
+        assert.deepStrictEqual(item.locatedBy, ['Backed_broken_at']);
+    });
+}
+
 function check(nodes, rule) {
     var program = build(nodes, rule);
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supported-'));
@@ -89,12 +103,15 @@ function check(nodes, rule) {
     assert.strictEqual(program.ok, true, program.error);
     fs.writeFileSync(file, program.source);
     run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
-    fs.rmSync(dir, {recursive: true});
     results = leanCheck.theoremResults({
         source: program.source, log: run.stdout + run.stderr, nodes: nodes, rootId: '/a', finished: true,
         exitCode: run.status, text: 'constraintset Support for Case\nconstraint Backed [error]\n' + (rule || RULE)
     });
     assert.strictEqual(results.error, '');
+    if (results.status === 'failed') {
+        prove(program, results, run.stdout, file);
+    }
+    fs.rmSync(dir, {recursive: true});
     results.theorems.filter(function (item) { return item.kind === 'generator'; }).forEach(function (item) {
         assert.strictEqual(item.status, 'proved', item.name);
     });
@@ -103,7 +120,7 @@ function check(nodes, rule) {
 }
 
 describe('supported(...) (docs/lean-encoding.md#support)', function () {
-    this.timeout(60000);
+    this.timeout(180000);
 
     before(function () {
         var built = spawnSync('lake', ['build', 'WebGMELean.Argument'], {cwd: LEAN_DIR, encoding: 'utf8'});
@@ -120,6 +137,39 @@ describe('supported(...) (docs/lean-encoding.md#support)', function () {
     it('names the undeveloped claim, not the claims above it', function () {
         assert.deepStrictEqual(check(nodesOf(['c1>c2', 'c1>e1', 'd>f'])), ['/a/c2']);
         assert.deepStrictEqual(check(nodesOf(['c1>c2', 'c1>w', 'c2>e1'])), ['/a/b/d']);
+    });
+
+    // Groups of claims in a row, each row ending in the evidence; the `broken` ones end in nothing.
+    function rows(count, length, broken) {
+        var nodes = nodesOf(['c1>e1', 'c2>e1', 'd>f']);
+        function add(id, metaType, pointers) {
+            nodes.push({id: '/a/' + id, name: id, metaType: metaType, attributes: {}, sets: {}, pointers: pointers || {}, children: []});
+            nodes[0].children.push('/a/' + id);
+        }
+        Array.from({length: count * length}, function (_, i) {
+            var last = i % length === length - 1;
+            add('r' + i, 'Claim');
+            if (!last || broken.indexOf(Math.floor(i / length)) === -1) {
+                add('k' + i, 'Link', {src: '/a/r' + i, dst: last ? '/a/e1' : '/a/r' + (i + 1)});
+            }
+        });
+        return nodes;
+    }
+
+    it('gives every definition a name of its own, whatever the size of the model', function () {
+        var count;
+        var names;
+        for (count = 1; count < 700; count += 1) {
+            names = build(rows(count, 1, [])).source.match(/^def \S+/gm);
+            assert.strictEqual(new Set(names).size, names.length, count + ' claims');
+        }
+    });
+
+    it('answers for hundreds of claims, and for a long row of them', function () {
+        assert.strictEqual(check(rows(60, 5, [])), 'proved');
+        assert.deepStrictEqual(check(rows(60, 5, [7, 50])), ['/a/r254', '/a/r39']);
+        assert.strictEqual(check(rows(1, 150, [])), 'proved');
+        assert.deepStrictEqual(check(rows(1, 150, [0])), ['/a/r149']);
     });
 
     it('is broken by a circle, also one that closes through another model', function () {

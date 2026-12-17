@@ -31,7 +31,8 @@ only the part that changed.
 `CheckWithLean` writes the three files under `lean/Generated/`, each only when its text
 changed. When `Domain.lean` or `Constraints.lean` changed it runs
 `lake build Generated.Constraints`, which rebuilds `Domain` only if its text changed.
-Then it runs `lake env lean Generated/Check.lean`. The run's `lean.log` says what was reused.
+Then it runs `lake env lean Generated/Check.lean`, and if a rule is broken, `Generated/Verdict.lean`
+([why](lean-encoding.md#the-proof-of-a-broken-rule)). The run's `lean.log` says what was reused.
 
 Measured on BlueROV (`/2/k/h/D`, 30 requirements, one constraint):
 
