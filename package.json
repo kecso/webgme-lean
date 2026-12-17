@@ -4,9 +4,24 @@
   "description": "Lean-based formal verification for WebGME domain models",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "lean",
+    "!lean/.lake",
+    "!lean/Generated",
+    "!lean/mathlib",
+    "config",
+    "docs",
+    "examples",
+    "app.js",
+    "webgme-setup.json",
+    "THIRD-PARTY-NOTICES.txt"
+  ],
   "scripts": {
     "start": "node app.js",
-    "build": "tsc",
+    "build": "tsc && node -e \"require('fs').cpSync('src/common', 'dist/common', {recursive: true, filter: f => !/[.]ts$/.test(f)})\"",
+    "prepack": "npm run build",
     "bundle": "node scripts/bundle-leanfix.js",
     "test": "npm run test:plugin && npm run test:unit",
     "test:plugin": "mocha --recursive test/plugins test/common test/evidence",
@@ -34,8 +49,15 @@
     "dsl",
     "metamodel"
   ],
-  "author": "",
+  "author": {
+    "name": "WebGME Development Team",
+    "url": "https://webgme.org"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kecso/webgme-lean.git"
+  },
   "devDependencies": {
     "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.13.0",
