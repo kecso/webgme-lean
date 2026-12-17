@@ -62,4 +62,52 @@ theorem Connected.tellegen (c : Connected connectors wired nets u f) (w : P → 
     rw [factor _ all, c.balance _ hn]; grind
 
 theorem Connected.power (c : Connected connectors wired nets u f) : sum connectors (fun p => u p * f p) = 0 := c.tellegen u c.equal
+
+/-! ## From what some connectors have to what the joined ones have -/
+
+/-- One pass along the wires: an end without a number takes the number of the other end. -/
+def spread [BEq P] (wires : List (P × P)) (known : List (P × Rat)) : List (P × Rat) :=
+  wires.foldl (fun known w => match known.lookup w.1, known.lookup w.2 with
+    | some q, none => (w.2, q) :: known
+    | none, some q => (w.1, q) :: known
+    | _, _ => known) known
+
+/-- Passes until nothing is new. -/
+def settle [BEq P] (wires : List (P × P)) : Nat → List (P × Rat) → List (P × Rat)
+  | 0, known => known
+  | rounds + 1, known => let more := spread wires known; if more.length = known.length then known else settle wires rounds more
+
+theorem mem_of_lookup [BEq P] [LawfulBEq P] {p : P} {q : Rat} : ∀ {l : List (P × Rat)}, l.lookup p = some q → (p, q) ∈ l
+  | [], h => by simp at h
+  | (p', q') :: l, h => by
+    rw [List.lookup_cons] at h
+    by_cases e : p == p'
+    · simp only [e] at h; cases h; rw [eq_of_beq e]; exact List.mem_cons_self
+    · simp only [e] at h; exact List.mem_cons_of_mem _ (mem_of_lookup h)
+
+theorem spread_sound [BEq P] [LawfulBEq P] {Good : P → Rat → Prop} {wires : List (P × P)} (same : ∀ w ∈ wires, ∀ q, Good w.1 q ↔ Good w.2 q) :
+    ∀ {known : List (P × Rat)}, (∀ k ∈ known, Good k.1 k.2) → ∀ k ∈ spread wires known, Good k.1 k.2 := by
+  induction wires with
+  | nil => intro _ h; exact h
+  | cons w rest ih =>
+    intro known h
+    simp only [spread, List.foldl_cons]
+    refine ih (fun w hw => same w (List.mem_cons_of_mem _ hw)) ?_
+    have hw := same w List.mem_cons_self
+    split
+    · rename_i q h1 _; intro k hk; rcases List.mem_cons.mp hk with rfl | hk
+      · exact (hw q).mp (h _ (mem_of_lookup h1))
+      · exact h k hk
+    · rename_i q _ h2; intro k hk; rcases List.mem_cons.mp hk with rfl | hk
+      · exact (hw q).mpr (h _ (mem_of_lookup h2))
+      · exact h k hk
+    · exact h
+
+theorem settle_sound [BEq P] [LawfulBEq P] {Good : P → Rat → Prop} {wires : List (P × P)} (same : ∀ w ∈ wires, ∀ q, Good w.1 q ↔ Good w.2 q) :
+    ∀ (rounds : Nat) {known : List (P × Rat)}, (∀ k ∈ known, Good k.1 k.2) → ∀ k ∈ settle wires rounds known, Good k.1 k.2
+  | 0, _, h => h
+  | rounds + 1, known, h => by
+    simp only [settle]; split
+    · exact h
+    · exact settle_sound same rounds (spread_sound same h)
 end WebGMELean

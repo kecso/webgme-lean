@@ -64,8 +64,8 @@ For one model, Lean then only has to decide the conditions and compare the limit
 
 ### Why no library of mathematics is needed
 
-`WebGMELean/Always.lean` asks for a few laws of numbers (`Numbers`) and of derivatives (`Flow`): sums, squares, and that a quantity whose
-derivative is never positive does not rise. Theories are proved from these alone, so a check loads nothing large.
+`WebGMELean/Always.lean` asks for a few laws of numbers (`Numbers`) and of derivatives (`Flow`): constants, sums and products, that a quantity
+has one derivative, and that a quantity whose derivative is never positive does not rise. Theories are proved from these alone, so a check loads nothing large.
 `lean/mathlib/Reals.lean` proves once, with Mathlib, that the real numbers and the usual derivative have these laws;
 `lean/mathlib/check.sh <folder>` repeats it.
 
@@ -73,13 +73,15 @@ derivative is never positive does not rise. Theories are proved from these alone
 
 `WebGMELean/Network.lean` is about connectors of any kind that have a potential (voltage, position, temperature) and a flow (current, force,
 heat). From the two equations of a connection alone, equal potentials and flows that add up to zero, it proves that all flows balance over
-the whole model and that the wiring neither creates nor loses power. A theory uses it with its own connectors.
+the whole model and that the wiring neither creates nor loses power. A theory uses it with its own connectors. `settle` carries numbers
+along the wires: from where some parts start, it computes where everything joined to them starts.
 
 ## What has to be trusted
 
 - **`Behavior`**: that the equations are those of the parts. Lean cannot know this; read it beside the library that defines the parts.
 - **The conditions are complete**: a feature of the language that the equations leave out must be excluded by a condition.
 - That a behavior **exists**. A model whose equations contradict each other has none, and then every `always` rule holds for it.
+- **Smoothness**, where a theory asks for it: the mechanics theory of nfm2027-bluerov assumes that every connector has a speed.
 - The equations are about exact numbers. A simulator takes steps and rounds, so its plot can pass a limit by its own error.
 
 Numbers in the model and in a rule are both read as the computer stores them, then treated as exact fractions.

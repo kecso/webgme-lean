@@ -39,9 +39,11 @@ structure Flow (K T : Type) [Numbers K] where
   num_add (a b : Rat) : num (a + b) = num a + num b
   num_mul (a b : Rat) : num (a * b) = num a * num b
   num_lt {a b : Rat} : a < b → num a < num b
-  der_zero : Der (fun _ => 0) (fun _ => 0)
+  der_const (c : K) : Der (fun _ => c) (fun _ => 0)
   der_add {f f' g g' : T → K} : Der f f' → Der g g' → Der (fun t => f t + g t) (fun t => f' t + g' t)
-  der_square {f f' : T → K} (c : K) : Der f f' → Der (fun t => c * (f t * f t)) (fun t => 2 * c * (f t * f' t))
+  der_mul {f f' g g' : T → K} : Der f f' → Der g g' → Der (fun t => f t * g t) (fun t => f' t * g t + f t * g' t)
+  /-- A quantity has one derivative. -/
+  der_unique {f f' g' : T → K} : Der f f' → Der f g' → f' = g'
   /-- What never rises is never above its first value. -/
   falls {f f' : T → K} : Der f f' → (∀ t, f' t ≤ 0) → ∀ t, f t ≤ f start
 
@@ -96,6 +98,17 @@ theorem sum_map {β : Type} (g : α → β) (f : β → K) (l : List α) : sum (
   | nil => rfl
   | cons x rest ih => simp only [List.map_cons, sum, List.foldr] at *; rw [ih]
 
+theorem sum_add (f g : α → K) (l : List α) : sum l (fun x => f x + g x) = sum l f + sum l g := by
+  induction l with
+  | nil => simp only [sum, List.foldr]; grind
+  | cons x rest ih => simp only [sum, List.foldr] at *; rw [ih]; grind
+
+/-- For parts with two ends each. -/
+theorem sum_ends {β : Type} (a b : α → β) (f : β → K) (l : List α) : sum (l.flatMap fun x => [a x, b x]) f = sum l fun x => f (a x) + f (b x) := by
+  induction l with
+  | nil => rfl
+  | cons x rest ih => rw [List.flatMap_cons, sum_append, ih]; simp only [sum, List.foldr]; grind
+
 theorem sum_zero {f : α → K} {l : List α} (h : ∀ x ∈ l, f x = 0) : sum l f = 0 := by
   induction l with
   | nil => rfl
@@ -108,6 +121,16 @@ variable (flow : Flow K T)
 theorem Flow.num_zero : flow.num 0 = 0 := by
   have := flow.num_add 0 0
   have e : (0 : Rat) + 0 = 0 := by decide +kernel
+  rw [e] at this; grind
+
+theorem Flow.num_sub (a b : Rat) : flow.num (a - b) = flow.num a - flow.num b := by
+  have := flow.num_add (a - b) b
+  have e : a - b + b = a := by grind
+  rw [e] at this; grind
+
+theorem Flow.num_half (q : Rat) : flow.num q = 2 * flow.num (q / 2) := by
+  have := flow.num_add (q / 2) (q / 2)
+  have e : q / 2 + q / 2 = q := by grind
   rw [e] at this; grind
 
 theorem Flow.num_le {a b : Rat} (h : a ≤ b) : flow.num a ≤ flow.num b := by
@@ -125,6 +148,19 @@ theorem Flow.num_sum (l : List α) (f : α → Rat) : flow.num (sum l f) = sum l
   induction l with
   | nil => exact flow.num_zero
   | cons a l ih => simp only [sum, List.foldr] at *; rw [flow.num_add, ih]
+
+theorem Flow.der_zero : flow.Der (fun _ => 0) (fun _ => 0) := flow.der_const 0
+
+theorem Flow.der_square {f f' : T → K} (c : K) (h : flow.Der f f') : flow.Der (fun t => c * (f t * f t)) (fun t => 2 * c * (f t * f' t)) := by
+  have := flow.der_mul (flow.der_const c) (flow.der_mul h h)
+  have e : (fun t => 2 * c * (f t * f' t)) = fun t => 0 * (f t * f t) + c * (f' t * f t + f t * f' t) := by funext t; grind
+  rw [e]; exact this
+
+theorem Flow.der_sub {f f' g g' : T → K} (hf : flow.Der f f') (hg : flow.Der g g') : flow.Der (fun t => f t - g t) (fun t => f' t - g' t) := by
+  have := flow.der_add hf (flow.der_mul (flow.der_const (-1)) hg)
+  have e1 : (fun t => f t - g t) = fun t => f t + -1 * g t := by funext t; grind
+  have e2 : (fun t => f' t - g' t) = fun t => f' t + (0 * g t + -1 * g' t) := by funext t; grind
+  rw [e1, e2]; exact this
 
 theorem Flow.der_sum {l : List α} {f f' : α → T → K} (h : ∀ x ∈ l, flow.Der (f x) (f' x)) :
     flow.Der (fun t => sum l (f · t)) (fun t => sum l (f' · t)) := by

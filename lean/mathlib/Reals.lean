@@ -27,14 +27,13 @@ noncomputable def reals : WebGMELean.Flow ℝ Time where
   num_add a b := by exact_mod_cast Rat.cast_add (α := ℝ) a b
   num_mul a b := by exact_mod_cast Rat.cast_mul (α := ℝ) a b
   num_lt h := by exact_mod_cast h
-  der_zero t := hasDerivWithinAt_const t.1 (Ici 0) (0 : ℝ)
+  der_const c t := hasDerivWithinAt_const t.1 (Ici 0) c
   der_add hf hg t := (hf t).fun_add (hg t)
-  der_square {f f'} c hf t := by
-    have := ((hf t).fun_mul (hf t)).const_mul c
+  der_mul hf hg t := by
+    have := (hf t).fun_mul (hg t)
     simp only [onReals_at] at this
-    have e : 2 * c * (f t * f' t) = c * (f' t * f t + f t * f' t) := by ring
-    show HasDerivWithinAt (fun s => c * (onReals f s * onReals f s)) (2 * c * (f t * f' t)) _ _
-    rw [e]; exact this
+    exact this
+  der_unique hf hg := funext fun t => (uniqueDiffOn_Ici 0 t.1 t.2).eq_deriv _ (hf t) (hg t)
   falls {f f'} hf hneg t := by
     have inside : ∀ s ∈ interior (Ici (0 : ℝ)), HasDerivAt (onReals f) (f' ⟨max s 0, le_max_right s 0⟩) s := by
       intro s hs
