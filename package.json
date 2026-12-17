@@ -16,6 +16,7 @@
     "examples",
     "app.js",
     "webgme-setup.json",
+    "CHANGELOG.md",
     "THIRD-PARTY-NOTICES.txt"
   ],
   "scripts": {
@@ -24,8 +25,9 @@
     "prepack": "npm run build",
     "bundle": "node scripts/bundle-leanfix.js",
     "test": "npm run test:plugin && npm run test:unit",
-    "test:plugin": "mocha --recursive test/plugins test/common test/evidence",
+    "test:plugin": "mocha --recursive test/plugins && mocha --recursive test/common test/evidence",
     "test:unit": "vitest run",
+    "test:install": "node test/install/run.js",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
     "apply": "node ./node_modules/webgme-engine/src/bin/apply.js",
@@ -64,21 +66,22 @@
     "@typescript-eslint/parser": "^6.13.0",
     "eslint": "^8.55.0",
     "mocha": "^10.7.3",
+    "playwright": "^1.66.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.3.0",
     "vitest": "^1.0.0",
     "webgme": "2.50.0"
   },
   "dependencies": {
-    "chevrotain": "^11.0.3",
+    "chevrotain": "^13.3.0",
     "express": "^4.22.1",
     "monaco-editor": "0.45.0",
-    "mongodb": "^7.0.0"
+    "mongodb": "^7.10.1"
   },
   "peerDependencies": {
     "webgme": "^2.50.0"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.12.0"
   }
 }

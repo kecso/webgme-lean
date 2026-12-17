@@ -87,8 +87,8 @@ describe('GenerateConstraintLanguage', function () {
                 var metaLanguage = require('../../../src/common/metaLanguage');
                 var server = metaLanguage.createLanguageServer(language);
                 var state = concept(language, 'State');
-                var init = concept(language, 'Init');
-                var end = concept(language, 'End');
+                var init = concept(language, 'InitState');
+                var end = concept(language, 'EndState');
                 var chart = concept(language, 'StateChart');
                 var transition = concept(language, 'Transition');
                 var meta = concept(language, 'META');
@@ -116,7 +116,7 @@ describe('GenerateConstraintLanguage', function () {
 
                 expect(chart.pointers).to.deep.equal({});
                 expect(chart.children.targets.map(function (target) { return target.name; }))
-                    .to.have.members(['Init', 'State', 'Transition']);
+                    .to.have.members(['InitState', 'State', 'Transition']);
 
                 expect(server.validate('forall t in Transition: t->src != null and t.event == ""')).to.deep.equal([]);
                 expect(server.validate('forall t in Transition: t.src != null')[0].message).to.include('pointer');

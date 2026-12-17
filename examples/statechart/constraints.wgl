@@ -1,6 +1,6 @@
 // Statechart domain constraints.
 // The vocabulary is the META of the StateChart seed (src/seeds/StateChart/StateChart.webgmex):
-// StateChart contains Init, State, and Transition. Init and End specialize State.
+// StateChart contains InitState, State, and Transition. InitState and EndState specialize State.
 // Transition.event and Transition.guard are attributes. src and dst point at State.
 
 constraintset StatechartConstraints for StateChart
@@ -16,7 +16,7 @@ forall s1 in State:
     s1 == s2
 
 constraint InitialStateExists [error]
-exists i in Init:
+exists i in InitState:
   true
 
 constraint TransitionHasSource [error]
@@ -29,17 +29,17 @@ forall t in Transition:
 
 constraint NoSelfLoopOnInitial [warning]
 forall t in Transition:
-  forall i in Init:
+  forall i in InitState:
     (t->src == i and t->dst == i) implies false
 
 constraint EndStateNoOutgoing [warning]
 forall t in Transition:
-  forall e in End:
+  forall e in EndState:
     t->src != e
 
 constraint AllStatesReachable [error]
 forall target in State:
-  exists initial in Init:
+  exists initial in InitState:
     reachable(initial, target) or initial == target
 
 constraint NoDuplicateTransitions [warning]

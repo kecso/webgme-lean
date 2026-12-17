@@ -18,7 +18,7 @@ Lean side is generated from the metamodel of whatever project is open.
 
 ## What the server needs
 
-- Node 20.19 or later, and WebGME 2.50 or later. WebGME is a peer dependency, so the app keeps its own version.
+- Node 22.12 or later, and WebGME 2.50 or later. WebGME is a peer dependency, so the app keeps its own version.
 - [elan](https://github.com/leanprover/elan), with `lake` on the server's `PATH`. The first check downloads the Lean
   version named in `lean/lean-toolchain` if it is missing, and compiles the library.
 - Write access to `node_modules/webgme-lean/lean` for the user that runs the server. Generated files go there.
@@ -78,15 +78,10 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 - **Theories for `always` rules:** put them in the app's `theories/` folder, or name a folder in `WEBGME_LEAN_THEORIES`. Their Lean
   code runs with the server's rights, so only an administrator should add them. See [always.md](always.md).
 
-## What was tried (Dec 17, 2026)
+## What is tested
 
-From a packed file, in new folders without this repository: a plain server on WebGME 2.50.0 (before WebGME became a peer
-dependency) and a webgme-cli 2.8.5 studio on 2.51.0. On both, the tab opened and the SignalFlow sample was checked with the
-expected results; the first check took 3 s with Lean already installed. Not tried: a server with authentication on, the
-evidence service from an installed package, several users checking at once, Docker, Windows.
+`npm run test:install` installs the package into new folders, sets it up with the code on this page and checks the SignalFlow
+sample: a plain server with the oldest supported WebGME, the same with login turned on, and a webgme-cli 2.8.5 studio with the newest.
+It runs on every push, see [releasing.md](releasing.md). Two checks started together take turns and both come out right.
 
-## Before the first release
-
-1. Fix or remove the failing test of `GenerateConstraintLanguage`.
-2. Try a server with authentication on, and two checks at the same time.
-3. `npm publish --tag next`, then install that in the paper's app in place of the link to the folder next to it.
+Not tried: the evidence service from an installed package, Docker, Windows.

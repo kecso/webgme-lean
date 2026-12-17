@@ -74,8 +74,8 @@ would be a Lean program that reads a model (JSON, etc.) at runtime and `#eval`s 
 calls the constraint functions in `IO`. That is possible in Lean 4, but it is not
 what CheckWithLean does yet.
 
-## Reading `.cEnd`
+## Reading `.cEndState`
 
-In `_type := .cEnd`, the leading dot is constructor notation. `_type` has type `_Type`, so `.cEnd` means the constructor `_Type.cEnd`. Writing `_Type.cEnd` is the same term. The dot is in the source; Lean uses the expected type to choose the inductive, and it does not insert the dot itself.
+In `_type := .cEndState`, the leading dot is constructor notation. `_type` has type `_Type`, so `.cEndState` means the constructor `_Type.cEndState`. Writing `_Type.cEndState` is the same term. The dot is in the source; Lean uses the expected type to choose the inductive, and it does not insert the dot itself.
 
 `⟨"/counter/done"⟩` is the same idea for a structure. `_id` expects a `_NodeId`, and that structure has one field, so the angle brackets supply `path` without naming the constructor.

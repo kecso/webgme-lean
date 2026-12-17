@@ -34,3 +34,4 @@ test-tmp/
 # Environment
 .env
 .env.local
+*.tgz
