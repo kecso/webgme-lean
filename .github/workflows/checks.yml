@@ -1,0 +1,61 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_call:      # a release runs the same checks first
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: The committed bundles are up to date
+        run: npm run bundle && git diff --exit-code
+      - run: npm run test:plugin
+      - run: npm run test:unit
+
+  # Installs the package as a user would. A release publishes the very file that passed here.
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7
+        ports: ['27017:27017']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium-headless-shell
+      - run: npm pack
+      - run: node test/install/run.js webgme-lean-*.tgz
+        env:
+          MONGO_URL: mongodb://127.0.0.1:27017
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: webgme-lean-*.tgz
+          if-no-files-found: error

@@ -280,7 +280,7 @@ if (report.summary.failed > 0) {
 
 ## Example: Statechart Domain
 
-See `examples/statechart/` for the worked example. The importable project is the `StateChart` seed at `src/seeds/StateChart/StateChart.webgmex`. Its META defines `StateChart`, `State`, `Init`, `End`, and `Transition` (`src` and `dst` point at `State`; `event` and `guard` are attributes of `Transition`). `StateChart` contains `Init`, `State`, and `Transition`.
+See `examples/statechart/` for the worked example. The importable project is the `StateChart` seed at `src/seeds/StateChart/StateChart.webgmex`. Its META defines `StateChart`, `State`, `InitState`, `EndState`, and `Transition` (`src` and `dst` point at `State`; `event` and `guard` are attributes of `Transition`). `StateChart` contains `InitState`, `State`, and `Transition`.
 
 - `src/seeds/StateChart/StateChart.webgmex` - WebGME seed project
 - `metamodel.json` - the same vocabulary for the file-based tools
@@ -299,7 +299,7 @@ forall s1 in State:
     s1 == s2
 
 constraint InitialStateExists [error]
-exists i in Init:
+exists i in InitState:
   true
 
 constraint TransitionHasSource [error]

@@ -14,7 +14,7 @@
     },
     {
       "id": "/root/init",
-      "metaType": "Init",
+      "metaType": "InitState",
       "name": "Red",
       "attributes": {
         "name": "Red"

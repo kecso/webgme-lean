@@ -1,5 +1,5 @@
 // Source constraints for the turnstile example.
-// Vocabulary is the StateChart META: StateChart contains Init, State, and Transition.
+// Vocabulary is the StateChart META: StateChart contains InitState, State, and Transition.
 
 constraintset TurnstileConstraints for StateChart
 
@@ -8,4 +8,4 @@ forall t in Transition:
   t.event != ""
 
 constraint ExactlyOneInit [error]
-count(Init) == 1
+count(InitState) == 1

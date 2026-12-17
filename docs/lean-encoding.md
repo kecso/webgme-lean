@@ -10,7 +10,7 @@ The namespace is the project name. Constraints are propositions about the main t
 
 Each meta concept is one section, opened by a line such as `-- State definitions`. The section holds that concept's structure. `extends` follows that concept's base. The chain starts at `FCO`, which declares `name`, `_containment`, `_parent`, and `_pointers`. A concept's own attributes, pointers, and sets are fields on its structure. A Lean structure cannot declare a field its parent already has, so when a subtype redefines an inherited attribute, pointer or set (WebGME allows this, for example to narrow its targets), the field keeps the type of the nearest ancestor that declares it. Library concepts extend their library's FCO (`«ALC_EP_Meta.FCO»`), which extends the host `FCO`.
 
-`_id` is the node's identity. `_type` is the concept the node was created as, with one constructor per concept (`cState`, `cInit`, `cFCO`). `Coe` upcasts a concept to its base. The created-as concept stays on `_type` after that upcast, so an `Init` stored where a `State` is required is still `.cInit`.
+`_id` is the node's identity. `_type` is the concept the node was created as, with one constructor per concept (`cState`, `cInitState`, `cFCO`). `Coe` upcasts a concept to its base. The created-as concept stays on `_type` after that upcast, so an `InitState` stored where a `State` is required is still `.cInitState`.
 
 ## Ids
 

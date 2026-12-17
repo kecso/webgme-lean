@@ -1,0 +1,53 @@
+name: Release
+
+# Publishing a GitHub release hands the package to npm, where a maintainer approves it. See docs/releasing.md.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Tag, package.json and changelog agree
+        run: node scripts/check-release.js "$RELEASE"
+        env:
+          RELEASE: ${{ github.event.release.tag_name }}
+
+  checks:
+    needs: ready
+    uses: ./.github/workflows/checks.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write      # npm trusts this workflow, so there is no token to keep
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g npm@^11.15.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - name: Hand the package to npm, for a maintainer to approve
+        run: |
+          package=$(ls webgme-lean-*.tgz)
+          version=${package#webgme-lean-}; version=${version%.tgz}
+          if npm view "webgme-lean@$version" version 2>/dev/null | grep -q .; then
+            echo "npm already has $version. Nothing to do."
+          else
+            npm stage publish "./$package" --tag "$TAG"
+          fi
+        env:
+          TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}

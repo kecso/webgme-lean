@@ -21,7 +21,7 @@
       "pointers": [],
       "sets": [],
       "containments": [
-        { "childType": "Init", "min": 0, "max": null },
+        { "childType": "InitState", "min": 0, "max": null },
         { "childType": "State", "min": 0, "max": null },
         { "childType": "Transition", "min": 0, "max": null }
       ]
@@ -36,7 +36,7 @@
       "containments": []
     },
     {
-      "name": "Init",
+      "name": "InitState",
       "isAbstract": false,
       "baseType": "State",
       "attributes": [],
@@ -45,7 +45,7 @@
       "containments": []
     },
     {
-      "name": "End",
+      "name": "EndState",
       "isAbstract": false,
       "baseType": "State",
       "attributes": [],

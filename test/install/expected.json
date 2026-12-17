@@ -1,0 +1,35 @@
+{
+  "signals": {
+    "node": "/682825457",
+    "scope": "Compound",
+    "text": [
+      "constraintset Signals for Compound",
+      "constraint InputsFed [error]",
+      "forall i in descendants(Input): exists f in descendants(Flow): f->dst == i",
+      "constraint OutputsArrive [error]",
+      "forall o in descendants(Output): supported(o, Flow, Input)",
+      "constraint ParametersTyped [error]",
+      "forall p in descendants(Parameter): p.DataType != \"\""
+    ],
+    "rules": {
+      "InputsFed": {"label": "Broken at 1 element", "proved": true, "brokenBy": ["/682825457/675601742/285702582"]},
+      "OutputsArrive": {"label": "Holds", "proved": true, "brokenBy": []},
+      "ParametersTyped": {"label": "Holds", "proved": true, "brokenBy": []}
+    }
+  },
+  "names": {
+    "node": "/682825457",
+    "scope": "Compound",
+    "text": [
+      "constraintset Names for Compound",
+      "constraint InputsNamed [error]",
+      "forall i in descendants(Input): i.name != \"\"",
+      "constraint NoInputs [error]",
+      "count(descendants(Input)) == 0"
+    ],
+    "rules": {
+      "InputsNamed": {"label": "Holds", "proved": true, "brokenBy": []},
+      "NoInputs": {"label": "Broken", "proved": true, "brokenBy": []}
+    }
+  }
+}
