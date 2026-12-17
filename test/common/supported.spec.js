@@ -80,6 +80,20 @@ function build(nodes, rule) {
     });
 }
 
+// Every broken rule has a proof that it is broken, and Lean accepts the whole file.
+function prove(program, results, log, file) {
+    var source = leanCheck.verdictModule(program, results, log, program.source);
+    var run;
+    fs.writeFileSync(file, source);
+    run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
+    assert.strictEqual(run.status, 0, run.stdout + run.stderr);
+    assert.strictEqual(leanCheck.noteProofs({results: results, source: source, log: run.stdout + run.stderr, finished: true}), '');
+    results.theorems.filter(function (item) { return item.name === 'Backed_holds'; }).forEach(function (item) {
+        assert.strictEqual(item.refutedBy, 'Backed_broken');
+        assert.deepStrictEqual(item.locatedBy, ['Backed_broken_at']);
+    });
+}
+
 function check(nodes, rule) {
     var program = build(nodes, rule);
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supported-'));
@@ -89,12 +103,15 @@ function check(nodes, rule) {
     assert.strictEqual(program.ok, true, program.error);
     fs.writeFileSync(file, program.source);
     run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
-    fs.rmSync(dir, {recursive: true});
     results = leanCheck.theoremResults({
         source: program.source, log: run.stdout + run.stderr, nodes: nodes, rootId: '/a', finished: true,
         exitCode: run.status, text: 'constraintset Support for Case\nconstraint Backed [error]\n' + (rule || RULE)
     });
     assert.strictEqual(results.error, '');
+    if (results.status === 'failed') {
+        prove(program, results, run.stdout, file);
+    }
+    fs.rmSync(dir, {recursive: true});
     results.theorems.filter(function (item) { return item.kind === 'generator'; }).forEach(function (item) {
         assert.strictEqual(item.status, 'proved', item.name);
     });

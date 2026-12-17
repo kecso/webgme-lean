@@ -978,8 +978,8 @@
     /**
      * Lean terms that list the ids of the elements for which a constraint does not hold: the
      * elements of a `forall` whose body is false, and the elements of a `unique` that share their
-     * value. Empty when no element can be named, as for `exists`. These are printed to help the
-     * reader find the element. They prove nothing; the verdict is the theorem's alone.
+     * value. Empty when no element can be named, as for `exists`. The check prints them;
+     * verdictModule then states them in a theorem.
      */
     function offenders(expr, env, types, scopeType) {
         var domain;
@@ -1927,6 +1927,7 @@
         var library;
         var libraryImport;
         var general = [];
+        var offending = [];
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -2008,6 +2009,7 @@
                 theorems.push('theorem ' + leanIdent(constraint.name + '_holds') + ' : ' +
                     leanIdent(constraint.name) + ' checkedModel := by decide');
                 offenders(constraint.body, {model: 'checkedModel', vars: {}}, types, scopeType).forEach(function (ids) {
+                    offending.push({constraint: constraint.name, ids: ids});
                     theorems.push('#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' +
                         leanString(constraint.name) + ' :: (' + ids + ')))');
                 });
@@ -2047,6 +2049,8 @@
                 'namespace ' + namespace + '\n\n' +
                 modelBody.concat(theorems).join('\n') +
                 '\nend ' + namespace + '\n',
+            // Per constraint, the Lean terms that list the elements which break it.
+            offending: offending,
             // What the constraints amount to for every model. Names no model: changes with the constraint text.
             general: general,
             generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport ' +
@@ -2527,6 +2531,123 @@
     }
 
     /**
+     * The model module once more, after a check that found something broken, now with every verdict as a theorem
+     * that Lean accepts: `X_holds`, or `X_broken` for its negation. `X_broken_at` states which elements break the
+     * rule: exactly these, or for `supported`, that none of these is supported. Empty when the check gave no verdict
+     * or found nothing broken; Check.lean then says it all.
+     *
+     * @param {object} program - from buildProgram
+     * @param {object} results - from theoremResults
+     * @param {string} log - what Lean printed in that check
+     * @param {string} [source] - the single-file form, program.source; else the model module
+     */
+    function verdictModule(program, results, log, source) {
+        var status = {};
+        var lists = {};
+        if (results.status !== 'failed') {
+            return '';
+        }
+        results.theorems.forEach(function (theorem) {
+            status[theorem.name] = theorem.status;
+        });
+        String(log || '').split(/\r?\n/).forEach(function (line) {
+            var words = line.trim().split(' ');
+            if (words[0] === OFFENDING) {
+                (lists[words[1]] = lists[words[1]] || []).push(words.slice(2).filter(Boolean));
+            }
+        });
+        function elements(name) {
+            return program.offending.filter(function (item) {
+                return item.constraint === name;
+            }).map(function (item, i) {
+                var ids = (lists[name] || [])[i] || [];
+                var support = /(\([^()]* checkedModel\))\.faults \(_Numbered\.missing ([^()]*)\)/.exec(item.ids);
+                var list = '[\n' + ids.map(function (id, at) {
+                    return '      ' + idTerm(id) + (at < ids.length - 1 ? ',' : '') + '  -- ' + id;
+                }).join('\n') + '\n    ]';
+                if (!ids.length) {
+                    return '';
+                }
+                // What is stated about support is that each of these lacks it. That the trouble starts there is not.
+                return '\n/-- ' + (support ? 'None of these elements is supported.' : 'Exactly these elements break ' +
+                    name + '.') + ' -/\ntheorem ' + leanIdent(name + '_broken_at' + (i ? '_' + (i + 1) : '')) + ' :\n    ' +
+                    (support ? '∀ id ∈ ' + list + ', ¬ ' + support[1] + '.Supported (_numberOf ' + support[2] + ' id)' :
+                        wrapped(item.ids.replace(/\._id\.path/g, '._id')) + ' = ' + list) + ' := by decide +kernel';
+            }).join('');
+        }
+        return (source || program.modelModule).split('\n').map(function (line) {
+            var match = new RegExp('^theorem (' + LEAN_NAME + ') : (.*) := by decide$').exec(line);
+            var name = match && match[1].replace(/^«|»$/g, '');
+            var stem = match && name.replace(/_holds$/, '');
+            if (line.indexOf('#eval IO.println (" ".intercalate (' + leanString(OFFENDING)) === 0) {
+                return null;
+            }
+            if (!match || generatorCheck(stem)) {
+                return line;
+            }
+            if (status[name] === 'proved') {
+                return line;
+            }
+            if (status[name] !== 'failed') {
+                return '-- No verdict on ' + stem + '.';
+            }
+            // The kernel alone needs half the time on a large rule, and more on the many small rules of the META.
+            return 'theorem ' + leanIdent(stem + '_broken') + ' : ¬ (' + match[2] + ') := by decide' +
+                (stem.charAt(0) === '_' ? '' : ' +kernel' + elements(stem));
+        }).filter(function (line) {
+            return line !== null;
+        }).join('\n');
+    }
+
+    /**
+     * Notes on every broken rule which theorems of the verdict module Lean accepted: refutedBy for the rule's
+     * negation, locatedBy for the lists of elements. Returns what went wrong, or an empty text.
+     *
+     * @param {object} options - results (of theoremResults), source (verdict module), log, finished
+     */
+    function noteProofs(options) {
+        var decls = declarations(options.source);
+        var refused = {};
+        var accepted = {};
+        var missing = [];
+        leanErrors(options.log).forEach(function (error) {
+            var nearest = null;
+            decls.forEach(function (decl) {
+                if (decl.line <= error.line) {
+                    nearest = decl;
+                }
+            });
+            refused[nearest ? nearest.name : ''] = true;
+            // An error outside a theorem leaves nothing to rely on.
+            options.finished = options.finished && !!nearest && nearest.kind === 'theorem';
+        });
+        decls.forEach(function (decl) {
+            accepted[decl.name] = options.finished && decl.kind === 'theorem' && !refused[decl.name];
+        });
+        options.results.theorems.forEach(function (theorem) {
+            var name = theorem.name.replace(/_holds$/, '') + '_broken';
+            if (theorem.status !== 'failed') {
+                return;
+            }
+            if (accepted[name]) {
+                theorem.refutedBy = name;
+            } else {
+                missing.push(name);
+            }
+            theorem.locatedBy = Object.keys(accepted).filter(function (other) {
+                return accepted[other] && other.indexOf(name + '_at') === 0;
+            });
+            Object.keys(accepted).forEach(function (other) {
+                if (!accepted[other] && other.indexOf(name + '_at') === 0) {
+                    missing.push(other);
+                }
+            });
+        });
+        return !missing.length ? '' : options.finished ? 'Lean did not accept ' + missing.join(', ') + '.' :
+            'Lean did not finish the proofs that the broken rules are broken. The verdicts stand.';
+    }
+
+    /**
      * Which of the theorems for every model Lean proved. Each is followed by `#print axioms`, which
      * answers only for a theorem that exists and names `sorryAx` when its proof was not accepted.
      */
@@ -2625,6 +2746,8 @@
         constraintSections: constraintSections,
         generalResults: generalResults,
         theoremResults: theoremResults,
+        verdictModule: verdictModule,
+        noteProofs: noteProofs,
         buildProgram: buildProgram,
         metamodelNodes: metamodelNodes,
         diagnoseRun: diagnoseRun

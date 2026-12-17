@@ -257,6 +257,26 @@ A *constraint* is the rule that a person writes. The *check theorem* (this model
 theorem* (what it amounts to in any model) are both generated from it, so they have no place of their own to keep
 up to date. The run record holds the same per rule in `results.json`.
 
+## The proof of a broken rule
+
+`theorem X_holds … := by decide` ends in an error when the rule is broken: Lean has worked out that it is false, but nothing is
+kept. So after a check that finds something broken, Lean runs once more on `Verdict.lean`, the same model with theorems that are true:
+
+| Theorem | Says |
+| --- | --- |
+| `X_holds` | this model satisfies X |
+| `X_broken` | this model does not satisfy X (`¬ X checkedModel`) |
+| `X_broken_at` | the elements that break X are exactly these; for `supported`, that none of these is supported |
+
+Lean accepts the whole file without an error, so one file holds every verdict, the rules of the META included. Anyone can check it again.
+`exists` and `count` have no `X_broken_at`, since no single element is at fault.
+
+- For `supported`, the places named are where the support breaks off. That each of them is unsupported is proved, that the list is
+  complete is not. An independent script found the same places on two real models.
+- The second run has its own limit of 5 minutes. If it ends early, the verdict stands and the record says that the proof is missing
+  (`proofError`; `refutedBy` and `locatedBy` name what was accepted).
+- It takes about as long as the check. On an argument of 9,497 elements it took 82 s after a check of 47 s.
+
 ## When Lean cannot settle a constraint
 
 `decide` either proves a constraint, or reports that it "proved that the proposition is false", or

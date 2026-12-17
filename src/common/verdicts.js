@@ -59,8 +59,12 @@
                 name: theorem.name.replace(/_holds$/, ''),
                 verdict: verdict,
                 rule: theorem.statement || '',
-                detail: verdict === 'no-verdict' ? theorem.message || evidence.error || 'Lean did not finish.' : '',
-                brokenBy: theorem.brokenBy || []
+                detail: verdict === 'no-verdict' ? theorem.message || evidence.error || 'Lean did not finish.' :
+                    verdict === 'broken' && evidence.proofError && !theorem.refutedBy ?
+                        'Lean computed this, but a proof of it was not kept.' : '',
+                brokenBy: theorem.brokenBy || [],
+                // Whether Lean accepted a proof of this verdict (Check.lean or Verdict.lean of the run record).
+                proved: verdict === 'holds' || !!theorem.refutedBy
             };
         }), evidence.general);
     }

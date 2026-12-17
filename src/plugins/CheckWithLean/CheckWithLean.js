@@ -253,6 +253,26 @@ define([
     }
 
     /**
+     * After a check that found something broken: the same model with every verdict as a theorem that Lean accepts
+     * (leanCheck.verdictModule). It has a longer time limit of its own, and the verdicts stand whatever comes of it.
+     */
+    function runVerdict(program, results, output, leanDir) {
+        var source = leanCheck.verdictModule(program, results, output);
+        var verdictPath = path.join(leanDir, 'Generated', 'Verdict.lean');
+        if (!source) {
+            return Promise.resolve(null);
+        }
+        writeIfChanged(verdictPath, source);
+        return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', verdictPath], leanDir, 300000).then(function (lean) {
+            return {
+                source: source,
+                error: leanCheck.noteProofs({results: results, source: source,
+                    log: (lean.stderr || '') + '\n' + (lean.stdout || ''), finished: lean.code === 0 || lean.code === 1})
+            };
+        });
+    }
+
+    /**
      * What a result depends on: the three generated modules, the library files they rest on and the
      * Lean version. The same key
      * means the same proof, whatever commit it was generated from.
@@ -576,7 +596,7 @@ define([
                 callback(buildErr, self.result);
                 return;
             }
-            function runFiles() {
+            function runFiles(verdict) {
                 var files = {
                     'constraints.txt': text,
                     'model.json': JSON.stringify(described, null, 2)
@@ -589,6 +609,9 @@ define([
                 }
                 if (program && program.modelModule) {
                     files['Check.lean'] = program.modelModule;
+                }
+                if (verdict) {
+                    files['Verdict.lean'] = verdict.source;
                 }
                 if (program && program.generalModule) {
                     files['General.lean'] = program.generalModule;
@@ -623,8 +646,8 @@ define([
                 return results;
             }
 
-            function publish(logText, report, evidence, results) {
-                var files = runFiles();
+            function publish(logText, report, evidence, results, verdict) {
+                var files = runFiles(verdict);
                 files['results.json'] = JSON.stringify(results, null, 2);
                 if (evidence) {
                     files['evidence.json'] = JSON.stringify(evidence, null, 2);
@@ -676,11 +699,14 @@ define([
 
             var startedAt = new Date();
 
-            function evidenceOf(lean, output) {
-                var key = inputKey(program, leanDir);
-                var results = leanCheck.theoremResults({
+            function outputOf(lean) {
+                return (lean.stderr || '') + '\n' + (lean.stdout || '');
+            }
+
+            function theoremsOf(lean) {
+                return leanCheck.theoremResults({
                     source: program.modelModule,
-                    log: output,
+                    log: outputOf(lean),
                     text: text,
                     nodes: described,
                     rootId: rootPath,
@@ -688,6 +714,11 @@ define([
                     // A null code means Lean was stopped by the time limit.
                     finished: lean.modelChecked && (lean.code === 0 || lean.code === 1)
                 });
+            }
+
+            function evidenceOf(lean) {
+                var key = inputKey(program, leanDir);
+                var results = lean.results;
                 return {
                     format: 1,
                     projectId: self.projectId,
@@ -708,7 +739,10 @@ define([
                     theorems: results.theorems,
                     general: lean.general,
                     startedAt: startedAt.toISOString(),
-                    seconds: (Date.now() - startedAt.getTime()) / 1000
+                    seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
+                    // Broken rules only: how long the proofs that they are broken took, and what is missing.
+                    proofSeconds: lean.verdict ? (lean.provedAt - lean.checkedAt) / 1000 : 0,
+                    proofError: lean.verdict ? lean.verdict.error : ''
                 };
             }
 
@@ -717,12 +751,15 @@ define([
                 return runIncrementalCheck(program, leanDir).then(function (lean) {
                     // Without built constraints there is nothing to state the theorems about.
                     return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
-                        return Object.assign(lean, {general: general});
+                        Object.assign(lean, {general: general, results: theoremsOf(lean), checkedAt: Date.now()});
+                        return runVerdict(program, lean.results, outputOf(lean), leanDir);
+                    }).then(function (verdict) {
+                        return Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
                     });
                 });
             }).then(function (lean) {
-                var output = (lean.stderr || '') + '\n' + (lean.stdout || '');
-                var evidence = evidenceOf(lean, output);
+                var output = outputOf(lean);
+                var evidence = evidenceOf(lean);
                 var invalid = lean.modelChecked ? {} : leanCheck.invalidRules(buildOptions, program, output);
                 var names = Object.keys(invalid);
                 var diagnosis;
@@ -787,7 +824,8 @@ define([
                     }), function () {
                         reportMessages(summary);
                     }, evidence, resultsOf(evidence, invalid,
-                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary));
+                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary),
+                        lean.verdict);
                 });
             }).catch(function (runErr) {
                 callback(runErr, self.result);

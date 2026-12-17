@@ -299,6 +299,44 @@ describe('leanCheck', function () {
         assert.match(diagnosis.failures[0].detail, /count\(Item\) == 1/);
     });
 
+    it('proves that a broken rule is broken, and where', function () {
+        var rules = 'constraintset Things for Box\nconstraint One [error]\ncount(Item) == 1\n' +
+            'constraint Different [error]\nunique(Item, name)\nconstraint NoTwo [error]\nforall i in Item: i.name != "two"\n' +
+            'constraint Two [error]\ncount(Item) == 2';
+        var program = programFor(2, rules);
+        var nodes = box(2);
+        var results;
+        var first;
+        function failed() {
+            return results.theorems.filter(function (item) { return item.status === 'failed'; });
+        }
+        return runLean(program.source).then(function (run) {
+            first = run;
+            results = leanCheck.theoremResults({source: program.source, log: run.output, text: rules, nodes: nodes,
+                rootId: '/box', exitCode: run.code, finished: true});
+            assert.ok(failed().length > 0, run.output);
+            return runLean(leanCheck.verdictModule(program, results, run.output, program.source));
+        }).then(function (run) {
+            var source = leanCheck.verdictModule(program, results, first.output, program.source);
+            assert.strictEqual(run.code, 0, run.output);
+            assert.match(source, /theorem One_broken : ¬ \(One checkedModel\)/);
+            assert.match(source, /theorem Two_holds : Two checkedModel := by decide/);
+            assert.strictEqual(leanCheck.noteProofs({results: results, source: source, log: run.output, finished: true}), '');
+            failed().forEach(function (item) { assert.ok(item.refutedBy, item.name); });
+            // A time limit, or a proof that Lean refuses, is said and not recorded as a proof.
+            failed().forEach(function (item) { delete item.refutedBy; });
+            assert.match(leanCheck.noteProofs({results: results, source: source, log: '', finished: false}), /did not finish/);
+            assert.ok(failed().every(function (item) { return !item.refutedBy; }));
+            var line = source.split('\n').findIndex(function (entry) { return entry.indexOf('theorem One_broken ') === 0; }) + 1;
+            assert.strictEqual(leanCheck.noteProofs({results: results, source: source, finished: true,
+                log: '/x/Verdict.lean:' + line + ':4: error: no'}), 'Lean did not accept One_broken.');
+        });
+    });
+
+    it('says nothing more when every rule holds', function () {
+        assert.strictEqual(leanCheck.verdictModule(programFor(1), {status: 'passed', theorems: []}, ''), '');
+    });
+
     // Runs Lean on two items and reads the result of each constraint.
     function checkTwo(constraintText) {
         var program = programFor(2, constraintText);
