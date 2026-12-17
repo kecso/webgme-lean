@@ -42,6 +42,9 @@ WebGME is a powerful tool for creating domain-specific modeling languages. While
 
 ## Quick Start
 
+To add webgme-lean to a studio or a WebGME server you already have, see [docs/packaging.md](docs/packaging.md). To try it from this
+repository:
+
 Projects are stored in the server process:
 
 ```bash
