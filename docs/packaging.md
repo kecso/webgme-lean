@@ -87,7 +87,6 @@ evidence service from an installed package, several users checking at once, Dock
 
 ## Before the first release
 
-1. Move the repository to `github.com/webgme/webgme-lean`, then change `repository` in `package.json`.
-2. Fix or remove the failing test of `GenerateConstraintLanguage`.
-3. Try a server with authentication on, and two checks at the same time.
-4. `npm publish --tag next`, then install that in the paper's app in place of the link to the folder next to it.
+1. Fix or remove the failing test of `GenerateConstraintLanguage`.
+2. Try a server with authentication on, and two checks at the same time.
+3. `npm publish --tag next`, then install that in the paper's app in place of the link to the folder next to it.
