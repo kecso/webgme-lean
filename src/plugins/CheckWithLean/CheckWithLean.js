@@ -230,7 +230,7 @@ define([
             return Promise.resolve([]);
         }
         key = sha256([program.domainModule, program.constraintsModule, program.generalModule].concat(
-            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean', 'WebGMELean/Always.lean'].map(function (file) {
+            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean', 'WebGMELean/Always.lean', 'WebGMELean/Network.lean'].map(function (file) {
                 return fs.readFileSync(path.join(leanDir, file), 'utf8');
             })).join('\n'));
         try {
@@ -242,7 +242,7 @@ define([
             return Promise.resolve(stored.results);
         }
         writeIfChanged(generalPath, program.generalModule);
-        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always'], leanDir).then(function () {
+        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always', 'WebGMELean.Network'], leanDir).then(function () {
             return runCommand(['lake', 'env', 'lean', generalPath], leanDir);
         }).then(function (lean) {
             var results = leanCheck.generalResults(program, lean.stdout);

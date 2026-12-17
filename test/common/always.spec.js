@@ -53,7 +53,7 @@ function lean(source, dir, name) {
 function check(text, tanks) {
     var built = build(HEADER + text, tanks);
     assert.ok(built.program.ok, built.program.error);
-    assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.Always'], {cwd: LEAN_DIR}).status, 0);
+    assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.Always', 'WebGMELean.Network'], {cwd: LEAN_DIR}).status, 0);
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'always-'));
     try {
         var run = lean(built.program.source, dir, 'model.lean');

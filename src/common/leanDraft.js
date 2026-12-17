@@ -16,7 +16,7 @@ const leanFix = require('./leanFix');
 const leanRun = require('./leanRun');
 const theories = require('./theories');
 
-const LIBRARY = ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always'];
+const LIBRARY = ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always', 'WebGMELean.Network'];
 const TIMEOUT_MS = 120000;
 const building = new Map();
 let drafts = 0;

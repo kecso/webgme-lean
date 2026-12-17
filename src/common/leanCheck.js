@@ -2193,7 +2193,7 @@
         }
 
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
-        library = (theories.length ? ['Always'] : []).concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
+        library = (theories.length ? ['Always', 'Network'] : []).concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
         libraryImport = library.map(function (name) { return 'import WebGMELean.' + name + '\n'; }).join('');
         return {
             ok: true,

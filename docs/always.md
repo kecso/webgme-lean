@@ -69,6 +69,12 @@ derivative is never positive does not rise. Theories are proved from these alone
 `lean/mathlib/Reals.lean` proves once, with Mathlib, that the real numbers and the usual derivative have these laws;
 `lean/mathlib/check.sh <folder>` repeats it.
 
+### What holds in every domain
+
+`WebGMELean/Network.lean` is about connectors of any kind that have a potential (voltage, position, temperature) and a flow (current, force,
+heat). From the two equations of a connection alone, equal potentials and flows that add up to zero, it proves that all flows balance over
+the whole model and that the wiring neither creates nor loses power. A theory uses it with its own connectors.
+
 ## What has to be trusted
 
 - **`Behavior`**: that the equations are those of the parts. Lean cannot know this; read it beside the library that defines the parts.
