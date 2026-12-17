@@ -72,7 +72,7 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 
 ## Optional parts
 
-- **Language model:** any OpenAI-compatible server, set with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Checking does not use it.
+- **Language model:** any OpenAI-compatible server, set with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Checking does not use it. See [drafting.md](drafting.md).
 - **Evidence for each commit:** needs MongoDB and a second process, and works only with authentication off. See
   [evidence-store.md](evidence-store.md). webgme-cli cannot import it yet.
 - **Theories for `always` rules:** put them in the app's `theories/` folder, or name a folder in `WEBGME_LEAN_THEORIES`. Their Lean
