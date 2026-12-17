@@ -12,28 +12,26 @@ know Lean.
 ## How it works
 
 ```mermaid
-flowchart LR
-  text["A sentence in<br/>plain English"] -. "language model,<br/>optional" .-> rules
-
+flowchart TB
   subgraph project["WebGME project"]
     meta["Metamodel"]
-    rules["Rules"]
     model["Model"]
+    rules["Rules"]
   end
+  text["A sentence in plain English"] -. "language model, optional" .-> rules
 
   subgraph server["WebGME server"]
-    generate["CheckWithLean<br/>generates Lean code"]
-    lean{{"Lean 4<br/>checks the proofs"}}
+    generate["CheckWithLean generates Lean code"]
+    lean{{"Lean 4 checks the proofs"}}
   end
 
-  theory["Equations of the<br/>language, optional"] -.-> generate
-  meta --> generate
-  rules --> generate
-  model --> generate
+  meta & model & rules --> generate
+  theory["Equations of the language, optional"] -.-> generate
   generate --> lean
-  lean --> results["Result per rule:<br/>holds, or broken and where"]
-  lean --> record["Run record:<br/>all Lean files"]
-  record -. "each commit,<br/>optional" .-> evidence[("Evidence<br/>store")]
+  lean --> results["Result per rule: holds, or broken and where"]
+  lean --> record["Run record: all Lean files"]
+  evidence[("Evidence for each commit, optional")]
+  record -.-> evidence
 ```
 
 1. **You write rules** in the *ConstraintManager* tab. It knows the names in your metamodel and completes them.
