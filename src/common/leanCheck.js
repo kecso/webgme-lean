@@ -60,6 +60,29 @@
         return names;
     }
 
+    // Whether a node of this type may be the target of a pointer with these target types (by base or mixin).
+    function allowedTarget(types, metaType, targetTypes) {
+        var queue = [metaType];
+        var seen = {};
+        var current;
+        if (!targetTypes || targetTypes.length === 0) {
+            return true;
+        }
+        while (queue.length) {
+            current = queue.shift();
+            if (!current || seen[current] || !types[current]) {
+                continue;
+            }
+            seen[current] = true;
+            if (targetTypes.indexOf(current) !== -1) {
+                return true;
+            }
+            queue.push(types[current].baseType);
+            (types[current].mixins || []).forEach(function (mixin) { queue.push(mixin); });
+        }
+        return false;
+    }
+
     function isSubtype(types, child, parent) {
         return typeChain(types, child).indexOf(parent) !== -1;
     }
@@ -1196,7 +1219,7 @@
         if (target && pointer.holdsIds) {
             return '(some ' + idTerm(target) + ')';
         }
-        if (!target || !nodesById[target]) {
+        if (!target || !nodesById[target] || !allowedTarget(types, nodesById[target].metaType, pointer.targetTypes)) {
             return 'none';
         }
         return '(some ' + pointerTerm(pointer, target, nodesById, types) + ')';
@@ -2445,6 +2468,10 @@
         if (/_required$/.test(rule)) {
             split = splitOwner(rule.replace(/^_/, '').replace(/_required$/, ''), concepts);
             return nodeLabel + ' has no ' + (split.tail || 'pointer') + ', which the META requires.';
+        }
+        if (/_target$/.test(rule)) {
+            split = splitOwner(rule.replace(/^_/, '').replace(/_target$/, ''), concepts);
+            return nodeLabel + ' has its ' + (split.tail || 'pointer') + ' pointing to an element of a type the META does not allow.';
         }
         if (/_child_cardinality$/.test(rule)) {
             tail = rule.replace(/^_/, '').replace(/_child_cardinality$/, '');
